@@ -615,3 +615,73 @@ answer, the run is a DISCLOSED degradation, not a failed week: the artifact publ
 `crosscheck_unavailable_reason` and says in words that its numbers are UNVERIFIED against
 a second source, and C19 refuses an artifact that fails to say so. A hard failure on a
 third-party outage would have cost the routine a week of output for a missing footnote.
+
+---
+
+## 10. The shibui server silently breaks `LAG(x, N)` with an explicit offset (2026-11-28)
+
+### 10.1 What happened
+
+The 2026-11-28 fire needed two lookbacks: the close **30 bars ago** (the denominator of the
+published `chg_30d_pct` field) and the **previous session's close** (which the `big_day` tag
+and `last_day_pct` depend on). Both were written as `LAG(close, 30)` and `LAG(close, 1)`.
+
+The server returned **NULL on every row** — including rows whose partition held 84 bars —
+while `COUNT(*) OVER (PARTITION BY symbol)` on the same partition returned 84 and the
+offset-less `LAG(close)` returned the right value.
+
+Measured 2026-11-28 on `UPST.NASDAQ`, 84 bars in the window:
+
+| expression | value |
+|---|---|
+| `ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC)` | 1..84 — correct |
+| `COUNT(*) OVER (PARTITION BY symbol)` | 84 — correct |
+| `LAG(close) OVER (...)` | correct |
+| `LAG(close, 3) OVER (...)` | **NULL** |
+| `LAG(close, 30) OVER (...)` | **NULL** |
+
+This is the worst class of failure: **no error, a plausible shape, and a wrong number.** A
+NULL `close_30d_ago` would have made the engine fall back to the ONE-session change and
+publish it under a column headed `30d Chg %` — a silent mislabel across the whole book — and
+a NULL `prev_close` would have silently dropped the `big_day` tag from every scanned name.
+
+### 10.2 The fix (in the run, not in the engine)
+
+Every lookback is computed with **row-number selection** instead of an offset LAG:
+
+- `close_30d_ago` = `MAX(CASE WHEN rn = 31 THEN close END) OVER (PARTITION BY symbol)`
+- `prev_close` = `MAX(CASE WHEN rn = 2 THEN close END) OVER (PARTITION BY symbol)`
+
+Both queries were re-run and verified: `prev_close` nulls 320 → **0**, `close_30d_ago` nulls
+167 → **6**. Those six are names with fewer than 31 bars of history (6 to 27 bars) — all six
+are IPO-cohort names, and none of them is a published short-float row, so no published
+`chg_30d_pct` rests on a short window.
+
+### 10.3 The rule
+
+**On this server, do not write `LAG(x, N)`.** Use `ROW_NUMBER()` plus
+`MAX(CASE WHEN rn = N+1 ...)` instead. And note the shape of the trap: the partition COUNT is
+correct while the offset LAG is NULL, so *"the query returned rows"* does not catch it and
+neither does a row-count assertion. The check that catches it is a **value** check — run
+`SELECT LAG(close, 3)` and look at the value, not at the row count. This is the same lesson as
+§7.1 (a coverage line the fetcher writes itself is not a gate), applied to the data layer.
+
+### 10.4 Two smaller findings from the same fire
+
+* **The IPO / 10-year-scan intersection is not always empty.** The engine's note says a name
+  listed less than a year ago cannot have a 10-year base, so that intersection "is expected to
+  be empty and is published to prove it was checked, not assumed". This fire it was **not**
+  empty: `DMRA` (Damora Therapeutics) has an `ipo_date` of 2026-03-10 **and** 1,527 bars
+  (6.1 years) of history — a predecessor's price history carried into the current listing.
+  The intersection is a **check, not an assumption**; this fire is what proves that.
+* **The gate set belongs in the coverage line, and the measured decomposition belongs with
+  it.** The short-float universe fell 139 → 91 between 2026-11-21 and 2026-11-28, and the
+  naive reading — *"the short-float book collapsed"* — is false. Measured on the 2026-11-28
+  snapshot: `short > 20%` only → **361**; + `Common Stock` → **348**; + `volume > 1,000,000`
+  on 2026-11-27 → **157**; + `market_cap > $1B` → **91** (published). The shrink is the
+  liquidity and size floors applied to one session, not a change in the screen. The engine's
+  coverage line published only the short-float gate, so this fire added the full documented
+  gate set (filter O) and the measured decomposition to the artifact's coverage paragraph and
+  to the JSON companion (`screen_gate_set`, `gate_decomposition`). The decomposition is
+  measured by its own single COUNT query on the same snapshot — it is not a number the
+  fetcher wrote about itself.
