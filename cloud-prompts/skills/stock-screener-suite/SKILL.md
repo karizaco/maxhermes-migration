@@ -2980,6 +2980,18 @@ checker rejects it.
   FROZEN at their first-tagging values, with their `First Tagged` date. The live re-score
   carries this week's tags. Freezing the TAGS too would hide the coil -> breakout
   transition, which is the signal.
+* **Do NOT write `LAG(x, N)` against shibui — it returns NULL with no error.** Measured
+  2026-11-28: on a partition with 84 bars, `ROW_NUMBER()` and `COUNT(*) OVER (PARTITION BY
+  symbol)` were correct and offset-less `LAG(close)` was correct, but `LAG(close, 3)` and
+  `LAG(close, 30)` returned **NULL on every row**. The trap is invisible to a row-count
+  check, and a NULL `close_30d_ago` makes the engine fall back to the ONE-session change
+  and publish it under a `30d Chg %` header — a silent mislabel across the whole book,
+  while a NULL `prev_close` silently drops the `big_day` tag from every scanned name.
+  **Compute every lookback with row-number selection instead:**
+  `MAX(CASE WHEN rn = N+1 THEN close END) OVER (PARTITION BY symbol)` on top of
+  `ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY date DESC)`. Verify by VALUE (the
+  lookback column is non-null), not by row count. Full measurement:
+  `docs/IMPROVEMENTS-cron06-pattern-study-backlog.md` §10.
 
 #### 8b.6 — what the reply must carry
 
