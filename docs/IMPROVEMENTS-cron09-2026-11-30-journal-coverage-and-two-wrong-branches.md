@@ -327,7 +327,7 @@ dollar volume, so every size leg needs a currency decision, not just a threshold
 
 ---
 
-## Finding 5 (landed) — the shoryuken screen, and the HTF definition that could not be a branch
+## Finding 5 (landed ON THIS BRANCH) — the shoryuken screen, and the HTF definition that could not be a branch
 
 *Appended 2026-11-30. This section extends the document above: the suite now
 carries **eleven** sweep branches, not ten.*
@@ -336,7 +336,7 @@ Two more archetypes came out of the same journal read. One of them became a
 live branch; the other did not, and the reason it did not is the more useful
 half of this finding.
 
-### The shoryuken screen — `V_peoplewish_shoryuken`, LANDED
+### The shoryuken screen — `V_peoplewish_shoryuken`, LANDED ON THIS BRANCH
 
 The trading journal carries **24 shoryuken rows**, **17** of them US
 (NYSE/NASDAQ/AMEX) with an exact date. No branch reached them. The structure
@@ -450,6 +450,12 @@ reviewable: if the journal's HTF cohort is ever re-specified, the thresholds
 in §W are where the change goes.
 
 ### Landed in
+
+**On this branch, which is not on `main`.** Nothing in Finding 5 ships until
+this branch is merged. The published journal family already measures the
+shoryuken screen, so the two must land together: **14 rows (1 international,
+13 US) match `V_peoplewish_shoryuken` and nothing else**, and the published US
+coverage is 70.2% with the branch and 69.3% without it.
 
 - `cloud-prompts/skills/stock-screener-suite/scripts/screen.py` — the branch, its
   sort key, its stylist mapping, and the peoplewish family's support CTEs
