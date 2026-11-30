@@ -471,7 +471,8 @@ LIMIT 200
 
 
 def emit_sweep_sql_stockbee(date: str) -> str:
-    """Stockbee group: 4% breakout + EP9M + Anticipation. Single shibui call, UNION ALL.
+    """Stockbee group: 4% breakout + EP9M + Anticipation coil + delayed entry
+    point. Single shibui call, UNION ALL.
 
     Every branch emits the SAME explicitly-named column set. A UNION ALL
     takes its output column names from the FIRST branch, so branches with
@@ -508,7 +509,21 @@ LIMIT {SHIBUI_ROW_CAP}
 
 def _stockbee_support_ctes(date: str) -> str:
     """The CTEs every Stockbee branch reads: the market-cap lookup and the
-    per-symbol window frame (prev close/volume, rolling ATRs, 10-day range)."""
+    per-symbol window frame (prev close/volume, rolling ATRs, 10-day range).
+
+    The window carries every leg the three Stockbee branches read, so one
+    query serves all of them:
+
+      * the Anticipation coil needs the 50-day volume baseline, the 20-day
+        ADR, the 50-day average and the 40-bar prior advance;
+      * the Delayed Entry Point branch needs the 21-session prior peak
+        (volume and close), the 22-bar ago close, the 10-day CLOSING high and
+        the 30-day average volume.
+
+    `atr_65d` wants 65 trading sessions and `close_40d_ago` wants 40, so the
+    150-calendar-day window (~108 sessions) still clears the linter's L005
+    headroom rule.
+    """
     return f"""
 mc AS (
   SELECT symbol, market_cap FROM shibui.valuation
@@ -519,10 +534,23 @@ today AS (
      t.atr_14,
      LAG(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date)  AS prev_close,
      LAG(q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date) AS prev_volume,
+     LAG(q.close, 2) OVER (PARTITION BY q.symbol ORDER BY q.date) AS close_2d_ago,
+     LAG(q.close, 3) OVER (PARTITION BY q.symbol ORDER BY q.date) AS close_3d_ago,
+     LAG(q.close, 22) OVER (PARTITION BY q.symbol ORDER BY q.date) AS close_22d_ago,
+     LAG(q.close, 40) OVER (PARTITION BY q.symbol ORDER BY q.date) AS close_40d_ago,
      AVG(t.atr_14) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS atr_7d,
      AVG(t.atr_14) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 64 PRECEDING AND CURRENT ROW) AS atr_65d,
      MAX(q.high) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS max_high_10d,
-     MIN(q.low)  OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS min_low_10d
+     MIN(q.low)  OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS min_low_10d,
+     MAX(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 10 PRECEDING AND 1 PRECEDING) AS base_high_10d,
+     MIN(q.low)  OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 10 PRECEDING AND 1 PRECEDING) AS base_low_10d,
+     MAX(q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 21 PRECEDING AND 2 PRECEDING) AS prior_peak_vol,
+     MAX(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 21 PRECEDING AND 2 PRECEDING) AS prior_peak_close,
+     AVG(q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 29 PRECEDING AND CURRENT ROW) AS adv30,
+     AVG(q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS avg_volume_50d,
+     AVG(q.close * q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS adv_dollar_20d,
+     AVG((q.high - q.low) / NULLIF(q.close, 0)) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) * 100 AS adr_pct_20d,
+     AVG(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS sma50
   FROM shibui.stock_quotes q
   JOIN shibui.technical_indicators t ON q.symbol = t.symbol AND q.date = t.date
   JOIN mc ON mc.symbol = q.symbol AND mc.market_cap > 300000000
@@ -533,13 +561,26 @@ AND q.exchange IN ('NYSE','NASDAQ','AMEX')
 
 def _stockbee_branch_ctes(date: str) -> dict[str, str]:
     """Branch name -> CTE text. No branch carries a LIMIT; every branch
-    carries `rows_passing` (the true count of rows passing its filter)."""
+    carries `rows_passing` (the true count of rows passing its filter).
+
+    Every branch emits the SAME explicitly-named column set, in the same
+    order. A UNION ALL takes its output column names from the FIRST branch,
+    so a branch with ad-hoc names silently publishes one metric under another
+    metric's header - which is exactly the defect this shape exists to stop.
+
+    Units, kept as they shipped: `chg_pct`, `dcr_pct` and `adr_pct_20d` are
+    PERCENT (x100); `trend_intensity` is a RATIO; `base_width_pct`,
+    `close_loc_in_base` and `prior_advance_40d` are FRACTIONS; `vol_dryup_50`
+    and `vol_vs_adv30` are RATIOS; `adv_dollar_20d` is DOLLARS.
+    """
     return {
         "A_stockbee_4pct": f"""
 A_stockbee_4pct AS (
   SELECT 'A_stockbee_4pct' AS origin, symbol, close, volume,
      (close / NULLIF(prev_close, 0) - 1) * 100 AS chg_pct,
      NULL AS dcr_pct, NULL AS trend_intensity, NULL AS base_width_pct,
+     NULL AS close_loc_in_base, NULL AS prior_advance_40d, NULL AS vol_dryup_50,
+     NULL AS vol_vs_adv30, NULL AS adr_pct_20d, NULL AS adv_dollar_20d,
      COUNT(*) OVER () AS rows_passing
   FROM today
   WHERE date = '{date}'
@@ -555,6 +596,8 @@ B_stockbee_ep9m AS (
      NULL AS chg_pct,
      (close - low) / NULLIF(high - low, 0) * 100 AS dcr_pct,
      NULL AS trend_intensity, NULL AS base_width_pct,
+     NULL AS close_loc_in_base, NULL AS prior_advance_40d, NULL AS vol_dryup_50,
+     NULL AS vol_vs_adv30, NULL AS adr_pct_20d, NULL AS adv_dollar_20d,
      COUNT(*) OVER () AS rows_passing
   FROM today
   WHERE date = '{date}'
@@ -563,17 +606,49 @@ AND close >= 3
 )""".strip(),
         "K_stockbee_anticipation": f"""
 K_stockbee_anticipation AS (
-  SELECT 'K_stockbee_anticipation' AS origin, symbol, close, NULL AS volume,
+  SELECT 'K_stockbee_anticipation' AS origin, symbol, close, volume,
      NULL AS chg_pct, NULL AS dcr_pct,
      atr_7d / NULLIF(atr_65d, 0) AS trend_intensity,
      (max_high_10d - min_low_10d) / NULLIF(close, 0) AS base_width_pct,
+     (close - min_low_10d) / NULLIF(max_high_10d - min_low_10d, 0) AS close_loc_in_base,
+     close / NULLIF(close_40d_ago, 0) - 1 AS prior_advance_40d,
+     volume / NULLIF(avg_volume_50d, 0) AS vol_dryup_50,
+     NULL AS vol_vs_adv30,
+     adr_pct_20d, adv_dollar_20d,
      COUNT(*) OVER () AS rows_passing
   FROM today
   WHERE date = '{date}'
-AND atr_7d / NULLIF(atr_65d, 0) >= 1.05
-AND (max_high_10d - min_low_10d) / NULLIF(close, 0) <= 0.08
-AND prev_close IS NOT NULL
-AND close / NULLIF(prev_close, 0) < 1.04
+AND atr_7d / NULLIF(atr_65d, 0) <= 1.00
+AND (max_high_10d - min_low_10d) / NULLIF(close, 0) <= 0.10
+AND (close - min_low_10d) / NULLIF(max_high_10d - min_low_10d, 0) >= 0.50
+AND volume <= 0.85 * avg_volume_50d
+AND adr_pct_20d <= 5.0
+AND close > sma50
+AND close / NULLIF(close_40d_ago, 0) - 1 >= 0.15
+AND prev_close IS NOT NULL AND close / NULLIF(prev_close, 0) < 1.04
+)""".strip(),
+        "U_stockbee_dep": f"""
+U_stockbee_dep AS (
+  SELECT 'U_stockbee_dep' AS origin, symbol, close, volume,
+     (close / NULLIF(prev_close, 0) - 1) * 100 AS chg_pct,
+     (close - low) / NULLIF(high - low, 0) * 100 AS dcr_pct,
+     NULL AS trend_intensity, NULL AS base_width_pct,
+     NULL AS close_loc_in_base, NULL AS prior_advance_40d, NULL AS vol_dryup_50,
+     volume / NULLIF(adv30, 0) AS vol_vs_adv30,
+     adr_pct_20d, adv_dollar_20d,
+     COUNT(*) OVER () AS rows_passing
+  FROM today
+  WHERE date = '{date}'
+AND prev_close IS NOT NULL AND prev_close > 0
+AND volume >= 100000
+AND close >= 3
+AND (prior_peak_vol >= 3 * NULLIF(adv30, 0)
+     OR prior_peak_close / NULLIF(close_22d_ago, 0) - 1 >= 0.10)
+AND volume > prev_volume
+AND close > base_high_10d
+AND (close - low) / NULLIF(high - low, 0) >= 0.50
+AND close_3d_ago IS NOT NULL
+AND NOT (prev_close > close_2d_ago AND close_2d_ago > close_3d_ago)
 )""".strip(),
     }
 
@@ -674,6 +749,21 @@ D_qullamaggie_ep AS (
 AND prev_close IS NOT NULL AND prev_close > 0
 AND open / NULLIF(prev_close, 0) >= 1.10
 AND adv_dollar_20d >= 50000000
+)""".strip(),
+        "D_qullamaggie_ep_smallmid": f"""
+D_qullamaggie_ep_smallmid AS (
+  SELECT 'D_qullamaggie_ep_smallmid' AS origin, symbol, close,
+     NULL AS rs_12m, NULL AS rs_6m, NULL AS rs_3m, NULL AS rs_1m,
+     NULL AS adr_pct_20d, adv_dollar_20d,
+     (open / NULLIF(prev_close, 0) - 1) * 100 AS m1,
+     volume / NULLIF(adv_dollar_20d / NULLIF(close, 0), 0) AS m2,
+     COUNT(*) OVER () AS rows_passing
+  FROM hist
+  WHERE date = '{date}'
+AND prev_close IS NOT NULL AND prev_close > 0
+AND open / NULLIF(prev_close, 0) >= 1.10
+AND adv_dollar_20d >= 5000000
+AND adv_dollar_20d < 50000000
 )""".strip(),
         "E_qullamaggie_5d_gainers": f"""
 E_qullamaggie_5d_gainers AS (
@@ -1129,15 +1219,23 @@ LIMIT {SHIBUI_ROW_CAP}
 SWEEP_BRANCH_ORDER = {
     "A_stockbee_4pct": "chg_pct DESC, symbol",
     "B_stockbee_ep9m": "volume DESC, symbol",
-    "K_stockbee_anticipation": "trend_intensity DESC, symbol",
+    # The coil sorts by the TIGHTEST base first. It used to sort by trend
+    # intensity descending, which was the opposite of the point: a coil is a
+    # contraction, so the most contracted base leads.
+    "K_stockbee_anticipation": "base_width_pct ASC, symbol",
+    # The DEP branch has no minimum move - that is what makes it a different
+    # screen from the 4% breakout - so it sorts by the volume expanding into
+    # the move, not by the size of the move.
+    "U_stockbee_dep": "vol_vs_adv30 DESC, symbol",
     "C_qullamaggie_rs": "rs_3m DESC, symbol",
     "D_qullamaggie_ep": "m1 DESC, symbol",
+    "D_qullamaggie_ep_smallmid": "m1 DESC, symbol",
     "E_qullamaggie_5d_gainers": "m1 DESC, symbol",
     "F_qullamaggie_5d_losers": "m1 ASC, symbol",
     "G_peoplewish": "velocity_14d DESC, symbol",
 }
 
-# The eight shibui sweep branches, in tiering order.
+# The shibui sweep branches, in tiering order.
 SWEEP_BRANCHES = tuple(SWEEP_BRANCH_ORDER)
 
 # Which stylist group each branch belongs to.
@@ -1145,8 +1243,14 @@ SWEEP_BRANCH_GROUP = {
     "A_stockbee_4pct": "stockbee",
     "B_stockbee_ep9m": "stockbee",
     "K_stockbee_anticipation": "stockbee",
+    "U_stockbee_dep": "stockbee",
     "C_qullamaggie_rs": "qullamaggie",
     "D_qullamaggie_ep": "qullamaggie",
+    # The small/mid-cap tier of the same gap-up screen. It is a SEPARATE
+    # branch so the band below $50M is VISIBLE instead of being deleted by a
+    # floor, and it folds into the SAME stylist bucket below, so a name in
+    # both tiers is one stylist's opinion, not two.
+    "D_qullamaggie_ep_smallmid": "qullamaggie",
     "E_qullamaggie_5d_gainers": "qullamaggie",
     "F_qullamaggie_5d_losers": "qullamaggie",
     "G_peoplewish": "peoplewish",
@@ -1559,8 +1663,16 @@ _STYLIST_FROM_ORIGIN = {
     "B_stockbee_ep9m": "stockbee",
     "K_stockbee_4pct_with_volume": "stockbee",
     "K_stockbee_anticipation": "stockbee",
+    "U_stockbee_dep": "stockbee",
     "C_qullamaggie_rs": "qullamaggie",
     "D_qullamaggie_ep": "qullamaggie",
+    # The small/mid-cap tier of the same gap-up screen. It folds into the
+    # SAME bucket as the large-cap branch on purpose: a name in both tiers is
+    # a tiering fact about one name, not two independent opinions. Counting
+    # them separately would let one stylist's two tiers reach the Focus
+    # threshold (>= 2) on its own - the exact defect the volume-breakout
+    # folding was written to prevent.
+    "D_qullamaggie_ep_smallmid": "qullamaggie",
     "E_qullamaggie_5d_gainers": "qullamaggie",
     "F_qullamaggie_5d_losers": "qullamaggie",
     "G_peoplewish": "peoplewish",
