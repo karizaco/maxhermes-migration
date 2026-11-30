@@ -177,6 +177,28 @@ WHERE date = CURRENT_DATE
 Then verify catalyst via `mcp__yahoo-finance__get_market_news(ticker)` (one call per
 ticker, batched into ≤ 12 calls for the Focus list).
 
+### D2. The same screen, small/mid-cap tier
+
+`D_qullamaggie_ep` gates the gap on `adv_dollar_20d >= $50M`, and that gate is a
+**large-cap filter wearing a gate's clothes**: measured against 129 entry-reaction
+rows in the operator's own journal, it deleted **38 of the 64 gap-10% entries (29.5%)**
+— and the 38 it deleted have a **median market cap of $1.1B**, against a 25th
+percentile of $385M for the book. A gate that deletes a third of the population
+leaves no trace, and no reader can see that those names existed.
+
+So the same gap test is carried over the band **below** the floor as its own
+branch, and `adv_dollar_20d` is published on every row of both:
+
+| branch | band on `adv_dollar_20d` |
+|---|---|
+| `D_qullamaggie_ep` | `>= $50M` — unchanged, so no published number in the large-cap book moves |
+| `D_qullamaggie_ep_smallmid` | `>= $5M` and `< $50M` |
+
+The bands are **disjoint by construction**, and both branches fold into the same
+`qullamaggie` stylist bucket, so a name can never be counted as two opinions —
+the same folding the volume-breakout screen already uses. The tiering, not an
+invisible floor, decides what a reader sees.
+
 ## E. Qullamägi — 5-day gainers (parabolic short)
 
 ```sql
@@ -375,21 +397,55 @@ This is the "screen within a screen" — runs on top of any other list, not as a
 
 ## K. Bonde — Anticipation (coil)
 
+**A coil is a contraction.** The branch used to require `atr_7d / atr_65d >= 1.05`
+— volatility **expansion** — and called it anticipation. On the 2026-11-27 session
+that fired on **516 names (4.96% of the US universe)** and matched **1 of the 358**
+operator's own labelled winners (0.3%). A screen that fires on one name in twenty
+and finds nothing is a market list, not a setup screen.
+
+The shipped filter is now the published coil, leg by leg. Measured ALONE and
+CUMULATIVELY on the same session:
+
+| # | leg | alone | cumulative | % of universe |
+|---|---|---|---|---|
+| 1 | ATR contraction `atr_7d / atr_65d <= 1.00` | 669 | 669 | 6.43% |
+| 2 | base width ≤ 10% | 1,233 | 234 | 2.25% |
+| 3 | close location ≥ 50% of base | 2,088 | 175 | 1.68% |
+| 4 | volume dry-up ≤ 0.85× the 50-day baseline | 3,025 | 157 | 1.51% |
+| 5 | ADR(20d) ≤ 5% | 2,112 | 156 | 1.50% |
+| 6 | close > SMA50 | 1,593 | 112 | 1.08% |
+| 7 | **prior advance ≥ 15% over 40 bars** | 642 | **25** | **0.24%** |
+| 8 | not already fired (day < +4%) | 2,769 | 25 | 0.24% |
+
+**Leg 7 is the one that matters** (112 → 25), and it is the published definition's
+*first* condition: without it the branch is a quiet-stock screen, not a coil.
+
 ```sql
-SELECT
-  symbol,
-  avg(close, 7) / avg(close, 65) AS trend_intensity,
-  (max(high, 10) - min(low, 10)) / close AS base_width_pct,
-  (close - min(low, 10)) / NULLIF(max(high, 10) - min(low, 10), 0) AS close_loc_in_base
-FROM shibui.daily
-WHERE date = CURRENT_DATE
-  AND avg(close, 7) / avg(close, 65) >= 1.05
-  AND (max(high, 10) - min(low, 10)) / close <= 0.08
-  AND (close - min(low, 10)) / NULLIF(max(high, 10) - min(low, 10), 0) >= 0.5
-  AND (close / prev_close - 1) < 0.04
-ORDER BY trend_intensity DESC
-LIMIT 200
+AND atr_7d / NULLIF(atr_65d, 0) <= 1.00
+AND (max_high_10d - min_low_10d) / NULLIF(close, 0) <= 0.10
+AND (close - min_low_10d) / NULLIF(max_high_10d - min_low_10d, 0) >= 0.50
+AND volume <= 0.85 * avg_volume_50d
+AND adr_pct_20d <= 5.0
+AND close > sma50
+AND close / NULLIF(close_40d_ago, 0) - 1 >= 0.15
+AND prev_close IS NOT NULL AND close / NULLIF(prev_close, 0) < 1.04
 ```
+
+The sort key moves with the definition: **`base_width_pct ASC`** — the tightest
+base first. It used to sort by `trend_intensity DESC`, which was the opposite of
+the point.
+
+> **The `avg_volume_50d` baseline includes today.** It is
+> `AVG(volume) OVER (ROWS BETWEEN 49 PRECEDING AND CURRENT ROW)`, so leg 4 reads
+> "today's volume is at most 0.85× the 50-day average *including* today". That is
+> the definition the 25-name measurement above was taken with; changing it to a
+> prior-50 baseline changes the count, so the number in this file and the number
+> in the journal are the same measurement.
+
+**Units.** `trend_intensity` is a ratio, `base_width_pct` and `close_loc_in_base`
+are FRACTIONS (0.08 = 8%), and `chg_pct` / `dcr_pct` / `adr_pct_20d` are PERCENT.
+That mix is what shipped; it is spelled out here because a reader who assumes
+otherwise will misread every number.
 
 `LIMIT 200` is shibui's row ceiling, not a top-N. Never write a smaller cap on a branch
 — see "A per-branch `LIMIT` is a SILENT TRUNCATION" above.
@@ -656,3 +712,64 @@ curl -s https://cdn.cboe.com/api/global/delayed_quotes/quotes/_VIX3M.json  # -> 
 
 The regime payload's `uncertainty` flag is `VIX / VIX3M > 1.0`. A reading of 0.88 means
 the front end carries no stress premium over the long end.
+
+## U. Bonde — Delayed Entry Point (DEP)
+
+The branch family covers the entry reaction, not the reaction that comes *after* a
+base. The operator's own journal carries **118 delayed-reaction rows across 9 label
+spellings**, and no existing branch reached them: the suite's coverage of that
+archetype was **76.8% from `A_stockbee_4pct` alone** — and the entries it missed
+were exactly the ones that moved less than +4% on the day, because a 4%-breakout
+branch cannot see a smaller move.
+
+**The design is STRUCTURAL, and it deliberately has no minimum % change.** Requiring
+a big day is exactly what `A_stockbee_4pct` already does; the entries this branch is
+*for* are the ones that moved less than +4%. Four designs were measured against the
+journal, on live shibui data, scored on recall, contamination on the two adjacent
+archetypes, **incremental** recall (the entries the existing branches miss), and the
+number of names it produces:
+
+| design | recall | EP_CLASSIC | BREAKOUT_BASE | incremental | live names |
+|---|---|---|---|---|---|
+| published-strict (all 8 legs, +5% day) | 23.0% | 19.3% | 16.7% | 0 | — |
+| relaxed-move (+3% day) | 32.2% | 20.7% | 20.0% | 2 | 5 |
+| **structural (shipped)** | **44.8%** | 23.6% | 23.3% | **2** | **6** |
+| loose-scanner (+2% day, no base leg) | 65.5% | 46.4% | 43.3% | 4 | 60 |
+
+The loose-scanner is the trap: the best recall of the four and the worst
+contamination, by a factor of two — a third of its output is the adjacent archetype
+it was supposed to be distinguished from.
+
+```sql
+AND prev_close IS NOT NULL AND prev_close > 0
+AND volume >= 100000
+AND close >= 3
+-- catalyst: a 3x-volume day in the prior 21 sessions, or a >=10% run-up over 22
+AND (prior_peak_vol >= 3 * NULLIF(adv30, 0)
+     OR prior_peak_close / NULLIF(close_22d_ago, 0) - 1 >= 0.10)
+-- volume expanding into the move
+AND volume > prev_volume
+-- close above the 10-day CLOSING high
+AND close > base_high_10d
+-- close in the upper half of the day's range
+AND (close - low) / NULLIF(high - low, 0) >= 0.50
+-- not up two days in a row into the breakout
+AND close_3d_ago IS NOT NULL
+AND NOT (prev_close > close_2d_ago AND close_2d_ago > close_3d_ago)
+```
+
+**Incremental recall is 2 names, and that is the finding, not a failure of the
+branch.** The existing branches already cover **72%** of the delayed-reaction
+entries, and no design expressible in daily bars adds more than 4. A delayed
+reaction is a *multi-day* structure — catalyst → base → breakout — and what
+survives a daily-bar window function is "a move on volume in a stock that ran up
+recently", which the suite already finds. The branch earns its place by being the
+only screen that does **not** require a big day.
+
+The sort key is `vol_vs_adv30 DESC` — the strongest volume expansion into the move,
+not the size of the move.
+
+> **The journal is winners only.** Every rate above describes what the screens
+> matched, not evidence that they have edge. The fleet's own
+> `derived/setup-journal.csv` — 450 rows, including the fades and the reversals —
+> is the control that would settle it, and it is **not joined**.

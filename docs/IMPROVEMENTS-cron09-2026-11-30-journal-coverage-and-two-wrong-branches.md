@@ -6,10 +6,16 @@
 - **Measured on:** shibui session `2026-11-27` (the newest ingested session at the time of writing), plus 10 years of daily bars
 - **Found by:** reading the sweep's branch definitions against the operator's own historical winners
 
-> **Status.** Four findings. **None of the fixes are landed on `main`.** Each one states its
-> recommended change and says so. The data behind this document is published in the outputs repo
-> as the `operator-journal/` family; the numbers here are copied from that artifact, not from a
+> **Status.** Four findings. **Three of the four fixes are LANDED on `main`** (2026-11-30):
+> the Anticipation coil, the Delayed Entry Point branch, and the small/mid-cap tier of the
+> gap-up screen. Finding 4 is a **finding only** — no change to the existing branches is
+> proposed. The data behind this document is published in the outputs repo as the
+> `operator-journal/` family; the numbers here are copied from that artifact, not from a
 > private workspace.
+>
+> **Landed in:** `cloud-prompts/skills/stock-screener-suite/scripts/screen.py` (the emitters),
+> `references/filters.md` (§D2, §K, §U — the specifications), `references/tiering.md` (the
+> stylist folding), and `tools/sweep_pipeline.py` (the branch list the pipeline fetches).
 
 ## The measurement
 
@@ -80,11 +86,15 @@ same session:
 definition's *first* condition: without it the branch is a quiet-stock screen, not a coil. The
 sort key moves with it — `base_width_pct ASC`, the tightest base first.
 
-`references/filters.md` §K currently states a third definition, again different from the
-emitter. Three definitions of one branch is the defect, so the spec and the emitter must be made
-to agree in the same change.
+`references/filters.md` §K stated a third definition, again different from the emitter. Three
+definitions of one branch was the defect, so the spec and the emitter were made to agree in the
+same change.
 
-**Status: NOT LANDED.**
+**Status: LANDED (2026-11-30).** The emitter, `references/filters.md` §K and the sort key all
+carry the eight legs. Re-measured against live shibui on the same `2026-11-27` session, the
+branch publishes **25 names** — the number the table above predicts — against the **516** the
+old three-leg filter published. `sql_lint.py` and `smoke_test.py` are clean, including the
+regression fixture that proves the linter still catches the historical defects.
 
 ---
 
@@ -144,7 +154,12 @@ base → breakout — and what survives a daily-bar window function is "a move o
 that ran up recently", which the suite already finds. The branch earns its place by being the
 only screen that does **not** require a big day, not by being precise.
 
-**Status: NOT LANDED.**
+**Status: LANDED (2026-11-30)** as the branch **`U_stockbee_dep`**, specified in
+`references/filters.md` §U. The letter is `U` and not `L` because `references/filters.md` §L is
+already the separate 3:55 PM reversal scan, and this suite ties a branch's id letter to its
+specification's section letter. Live shibui, `2026-11-27`: the branch publishes **6 names**,
+the number the structural design was measured at. It sorts by `vol_vs_adv30 DESC` — the
+strongest volume expansion into the move, not the size of the move.
 
 ---
 
@@ -175,7 +190,12 @@ Both branches must map to the same stylist, so a name in both counts as **one** 
 — the same folding the volume-breakout screen already uses. A name in both tiers is a tiering
 fact about one name, not two independent opinions.
 
-**Status: NOT LANDED.**
+**Status: LANDED (2026-11-30)** as **`D_qullamaggie_ep_smallmid`**, specified in
+`references/filters.md` §D2. The large-cap branch `D_qullamaggie_ep` is untouched, so no
+published number in the large-cap book moved. The two bands are disjoint by construction
+(`>= $50M` and `>= $5M` with `< $50M`) and both fold into the `qullamaggie` bucket, so the
+bucket count is still five and the Focus/Tier-A thresholds are unchanged. Live shibui,
+`2026-11-27`: the new tier publishes **1 name** that the $50M floor was deleting.
 
 ---
 
@@ -189,7 +209,7 @@ large.
 | `A_stockbee_4pct` | shipped | 343 (34.1%) | 967 (61.3%) |
 | `B_stockbee_ep9m` | shipped | 53 (5.3%) | 418 (26.5%) |
 | `C_qullamaggie_rs` | shipped | 27 (2.7%) | 310 (19.6%) |
-| `L_stockbee_dep` | **proposed** (Finding 2) | 104 (10.3%) | 376 (23.8%) |
+| `U_stockbee_dep` | **landed** (Finding 2) | 104 (10.3%) | 376 (23.8%) |
 | **any shipped branch** | | **362 (36.0%)** | **1,063 (67.4%)** |
 | any branch, proposed included | | 373 (37.1%) | 1,074 (68.1%) |
 
@@ -271,8 +291,13 @@ dollar volume, so every size leg needs a currency decision, not just a threshold
 - **Madrid is a data-availability gap, not a market finding.** 40 of 43 Madrid tickers have no
   resolvable price history, so that venue enriches at 7.0% while every other major venue lands
   between 80% and 100%.
-- **Two branches have since been re-specified.** The coverage table in Finding 4 uses the
-  definitions as they ship today; it will move when Findings 1 and 2 land.
+- **The coverage table in Finding 4 measures the definitions as they shipped BEFORE these
+  findings landed.** The Anticipation coil and the DEP branch have since been re-specified and
+  landed, so the per-branch numbers in that table describe the old coil and the proposed DEP
+  design. The headline rows are robust: only **11 rows on each side** are matched by a proposed
+  branch and nothing else, so the international/US gap is a property of the shipped suite and
+  not of these fixes. Re-measuring the table against the landed definitions is the next piece of
+  work, and it moves the published `operator-journal/` verdicts with it.
 
 ## Where the data is
 

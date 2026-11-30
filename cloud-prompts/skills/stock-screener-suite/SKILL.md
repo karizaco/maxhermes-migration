@@ -157,10 +157,17 @@ row cannot demonstrate the floor, so it is out of the equity universe.
 
 ### 2. Run the 10 sub-screens in **two parallel batches**
 
-**Batch 1 (slow, run in parallel):** the eight shibui sweep branches —
-Bonde 4% breakout, EP9M, Anticipation (coil), Kullamägi RS leaders, Qullamägi EP,
+**Batch 1 (slow, run in parallel):** the ten shibui sweep branches —
+Bonde 4% breakout, EP9M, Anticipation (coil), Bonde delayed entry point (DEP),
+Kullamägi RS leaders, Qullamägi EP ($50M+ tier), Qullamägi EP ($5M–$50M tier),
 Qullamägi 5-day gainers (parabolic short), Qullamägi 5-day losers (parabolic long),
 and peoplewish ADR+velocity.
+
+> **The two Qullamägi EP branches are ONE stylist.** `D_qullamaggie_ep` and
+> `D_qullamaggie_ep_smallmid` split the same gap-up screen by 20-day dollar
+> volume, so the sub-$50M names are published instead of being deleted by a
+> floor. They fold into the same `qullamaggie` bucket: a name in both tiers is
+> a tiering fact about one name, not two independent opinions.
 
 > **Fetch each branch ON ITS OWN. No branch may carry a `LIMIT` of its own.**
 >

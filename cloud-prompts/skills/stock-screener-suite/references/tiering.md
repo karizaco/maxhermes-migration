@@ -18,8 +18,8 @@ buckets, and the thresholds above are calibrated against them ("≥ 3 stylists (
 
 | Bucket | Stylist | Sub-screens that feed it |
 |---|---|---|
-| `stockbee` | Pradeep Bonde | 4% breakout, EP9M volume, anticipation (coil) |
-| `qullamaggie` | Kristjan Kullamägi | RS leaders, gap up (EP), 5d gainers, 5d losers |
+| `stockbee` | Pradeep Bonde | 4% breakout, EP9M volume, anticipation (coil), delayed entry point (DEP) |
+| `qullamaggie` | Kristjan Kullamägi | RS leaders, gap up (EP), gap up small/mid-cap tier, 5d gainers, 5d losers |
 | `jeff_sun` | Jeff Sun (CFTe) | CANSLIM **and** the volume-breakout proxy |
 | `hernandez` | Ariel Hernandez | theme → group leaders |
 | `peoplewish` | Alec Riffle | ADR + dollar volume + velocity |
@@ -29,6 +29,13 @@ volume proxy (the skill's own origin map says so), and counting it separately wo
 one stylist's two screens masquerade as two independent opinions — a name hitting both
 would score 2 stylist hits instead of 1. That matters at the Focus threshold (≥2):
 under the old mapping a name could reach Focus on one stylist's two screens alone.
+
+**The same rule covers the two Qullamägi EP branches.** `D_qullamaggie_ep` and
+`D_qullamaggie_ep_smallmid` are one screen split by 20-day dollar volume, and they
+fold into the same `qullamaggie` bucket. The small/mid-cap tier exists so the names
+below the $50M floor are PUBLISHED instead of being deleted by a gate — but a name
+that lands in both tiers is a tiering fact about one name, not two independent
+opinions, so it counts once. The bucket count is still **five**.
 
 **Why 2 / 3 instead of the original 3 / 4:** the original thresholds counted
 `convergence_score` (UNIQUE ORIGIN LABELS), not UNIQUE STYLISTS. With 5

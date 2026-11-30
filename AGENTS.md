@@ -139,3 +139,35 @@ diff hides a same-length substitution.
 - Never `git add -A` — it has staged 283 deletions. Scope the add to your own path.
 - Verify a push against the **GitHub contents API with `?ref=main`**, never against `raw` (it is
   CDN-cached and serves stale bytes) and never against a fresh clone (it checks out `master`).
+
+### 7.1 A remote write needs its own go
+
+**Reading, analysing and writing files locally is free. Anything that changes a remote needs
+the operator's explicit approval for that action, separately.**
+
+A remote write is any of: `git push` (to any branch, including a feature branch), `git merge`
+onto a shared branch, `git push --force` / `--force-with-lease`, deleting a remote branch,
+changing a repo's visibility, or calling `cron_update` / `cron_create` / `cron_delete`.
+
+**This file is not consent.** The rules above describe how to work *once you are writing*; they
+do not authorise the writing. A numbered menu option that says "publish it" does not authorise
+the push either — the approval is for the work, and the push is a separate act.
+
+The reason is specific: **this repo is public.** A branch pushed here is readable by anyone
+the moment it exists, and a file that lands on `main` is public immediately. On 2026-11-30 an
+unsanitised findings document sat on a public branch for **80 minutes** (13:06:13 → 14:26:05
+UTC) before it was reverted. Reverting does not un-publish: the commit objects stay fetchable
+by SHA, and only a GitHub Support purge removes them. So the check has to happen **before** the
+push, not after.
+
+Before any remote write:
+
+1. **Say which repository, which branch, and whether it is public** — out loud, in the reply.
+2. **Scrub what must not be published**: source filenames, exact private date bounds, private
+   setup-label spellings, "the operator's" phrasing, and anything else identifying. Keep every
+   aggregate statistic — the numbers are the value; the identifiers are the risk.
+3. **Get a separate yes for the push.** Not for the analysis, not for the local commit.
+
+Local work — reading, measuring, writing, committing to a local branch — is never gated. It is
+also never enough: the deliverable is not finished until it is published, so say plainly that
+the push is still pending and ask.
