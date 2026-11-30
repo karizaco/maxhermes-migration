@@ -1106,3 +1106,53 @@ ONE story — Reuters reporting the US administration moving ahead with restrict
 data-centre optical transceiver imports — and every one of them was published as
 `IDIOSYNCRATIC`. The context note is the only place the real driver can be said, so the skill
 now says: when a group moved on one story, name the group AND the story in the note.
+
+---
+
+## 2026-11-30 — the session calendar came from a source that OMITS a whole session
+
+**Fire:** 2026-11-30 08:34 ET · **Artifact:** `daily-screens/2026-11-30/pre-market-gapper.md`
+**Scope:** the universe resolver's trading-calendar source, and the reference-close cross-check.
+
+### Finding 5 — Nasdaq's daily history has no 2026-11-27 session, so the resolver picked 2026-11-25
+
+`scripts/premarket_universe.py` derives the US session calendar from
+`https://api.nasdaq.com/api/quote/SPY/historical` ("the trading calendar is NOT hand-typed:
+holidays and half days are decided by the market's own history"). On this fire that endpoint
+**stopped at 11/25/2026** — the 2026-11-27 session (post-Thanksgiving early close) was missing
+from SPY **and** from every per-stock `/historical` call. Yahoo's SPY daily bars and the
+TradingView scanner both showed 11/27 (SPY close 728.32 against Nasdaq's last 716.70).
+
+The resolver therefore resolved the expected prior session as **2026-11-25** — while the
+**2026-11-27 sweep WAS published** (`daily-screens/2026-11-27/focus.csv`, 12 names). The
+consequence is a **two-session-old universe AND a two-session-old denominator** on every gap:
+the Focus book would have been scanned a session late, and every gap would have been measured
+against the 11/25 close instead of the 11/27 close.
+
+**The hard assertions did not catch it.** H2/H3 compare the universe against the resolver's OWN
+calendar, so a wrong calendar makes the wrong universe look correct: the first run reported
+`universe session 2026-11-25 vs expected prior session 2026-11-25 — ok`.
+
+**The fix that worked (data-derived, no hand-typed calendar).** `resolve_sessions()` honours
+`--sessions-file` (one `YYYY-MM-DD` per line) and takes the newest session before the fire
+date. Build it from the **union of Yahoo SPY daily bars and Nasdaq SPY daily bars**:
+
+- Yahoo — `https://query1.finance.yahoo.com/v8/finance/chart/SPY?range=3mo&interval=1d` →
+  `chart.result[0].timestamp` → UTC date (complete and unmetered here);
+- Nasdaq — `SPY/historical` rows → `MM/DD/YYYY` → ISO.
+
+then `python3 premarket_universe.py --fire-date <D> --sessions-file <file> --out-dir <dir>`.
+On the re-run the resolver asserted `universe session 2026-11-27 vs expected prior session
+2026-11-27`, the reference close came from the 11/27 sweep's own `focus.csv` (`today_close`,
+chosen by DATE) and was confirmed by the TradingView scanner on 12/12 names, and the pull's
+`base_close_conflict` shrank to 3 names (Nasdaq's `secondaryData` still serving a 11/25 close).
+
+**The tell to recognise it early.** The pull's `base_close_conflict` on almost every name is not
+"the names moved" — it means **Nasdaq is a session behind**. A `sessions_considered` list whose
+newest date is older than the newest published `daily-screens/<date>/` directory is the same
+finding one layer up.
+
+**Recommendation for the next change to `premarket_universe.py`:** resolve the calendar from at
+least TWO independent sources and take the union, exactly as above, rather than trusting one
+endpoint's completeness; and make H1 assert that the resolved prior session is the newest session
+that any published sweep covers, so a stale calendar fails loudly instead of quietly.
