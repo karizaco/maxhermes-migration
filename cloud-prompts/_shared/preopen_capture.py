@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """
-CAPTURE_SCRIPT_VERSION: 2026-11-28.1
+CAPTURE_SCRIPT_VERSION: 2026-11-30.1
 # CAPTURE_ANCHOR_GUARD_V1 - the capability marker the procedure's fetch ladder demands,
 # so a STALE copy (one with no market-closed guard) cannot win it.
 # CAPTURE_ANCHOR_ROLL_V1 - the capability marker for the ROLL PROBE: the build that can
 # tell a SHUT market from an OPEN one, instead of calling both of them "closed".
+# CAPTURE_EDGAR_FIRST_V1 - the capability marker for the SEGMENT-AWARE CATALYST PIPELINE:
+# SEC EDGAR is consulted FIRST for the small-cap segment, the metered article leg is
+# bounded by the provider's own stated budget, and a provider failure keeps its REASON.
 #
 # WHY THIS BUILD EXISTS. Measured 2026-11-26 08:30 ET: the checkpoint fired on
 # THANKSGIVING, with the NYSE closed, and the capture wrote 379 records anyway. The
@@ -436,6 +439,30 @@ MOVERS_TABLE_N = 15
 # refusals, identical to its serial behaviour). 8 concurrent article fetches
 # took 1.98s against 14.80s serial.
 CATALYST_WORKERS = 8
+
+# THE SEGMENT-AWARE CATALYST PIPELINE (2026-11-30).
+#
+# THE SEGMENT CUT. The same $50M cut the board's size split already uses. Below it the
+# news vendor's ticker index is a HOLE and SEC EDGAR is free, dated and checkable:
+# measured 2026-11-30, CBIO's newest article was 2026-07-30, AEHL's 2026-07-06,
+# MNDR's 2026-05-06 and ZYN had none at all - so the metered leg could not have dated
+# them however healthy it was, while EDGAR dated three of the board's movers for free.
+EDGAR_FIRST_CAP = 50_000_000
+# THE METERED LEG'S BOUNDS. The article feed costs 200 credits a name and runs on a
+# SHARED key: its own schema says "5 requests per minute across all callers", and every
+# answer carries `_meta.rateLimit` (measured 2026-11-30 15:35 UTC: limit 200, remaining
+# 43, resetAt 2026-12-01). The capture now BOUNDS the leg instead of discovering the
+# wall: at most ARTICLE_BUDGET names, and not one at all when the provider has told us
+# its budget is spent. EDGAR-first shrinks the pool that reaches this leg, so the bound
+# costs reach rather than granting it.
+ARTICLE_BUDGET = 8
+# The calls the capture keeps in hand for the provider's other callers - the 09:50
+# checkpoint and anything else sharing the key.
+ARTICLE_BUDGET_RESERVE = 3
+# The metered leg runs NARROWER than the rest of the pipeline. Measured 2026-11-17:
+# "8 concurrent article fetches took 1.98s against 14.80s serial" - the width buys
+# seconds, and the seconds are not worth a 4x burst against a shared key.
+ARTICLE_WORKERS = 4
 # HOW MANY TIMES THE GROUNDED ROUTER IS ASKED FOR ONE NAME.
 #
 # THE RETRY BELONGS HERE, NOT ON THE ARTICLE FEED. Measured 2026-11-17 06:5x ET,
@@ -572,6 +599,37 @@ def _is_credit_error(msg):
     return any(k in m for k in CREDIT_MARKERS)
 
 
+# A RATE / QUOTA REFUSAL IS NOT A CREDIT FAILURE AND NOT "NO NEWS" EITHER (2026-11-30).
+# The provider says so in words: "5 requests per minute across all callers" for the
+# shared free key, and it returns `_meta.rateLimit` = {limit, remaining, resetAt} on
+# every answer. Measured 2026-11-30 08:30 ET: the article leg failed on 15 of the 20
+# pool names with ONE identical error string - and the capture could not say WHY,
+# because it kept only a count. A refusal that names itself is actionable: the capture
+# can stop spending, and it can REPORT the refusal instead of publishing a quiet tape.
+RATE_MARKERS = ("rate limit", "rate_limit", "ratelimit", "too many requests",
+                "requests per minute", "per minute", "quota", "429", "throttle",
+                "try again later", "limit reached", "quota exceeded", "plan limit")
+
+
+def _is_rate_error(msg):
+    m = str(msg or "").lower()
+    return any(k in m for k in RATE_MARKERS)
+
+
+# THE PROVIDER'S OWN STATEMENT OF WHAT IT HAS LEFT. `polygon_io_news` returns
+# `_meta.rateLimit` = {limit, remaining, resetAt} on every answer, and the capture reads
+# it rather than discovering the wall the hard way. Measured 2026-11-30 15:35 UTC:
+# {limit: 200, remaining: 43, resetAt: 2026-12-01}. The capture fired up to 60 metered
+# requests in a two-second burst (20 names x 3 attempts) against a key whose documented
+# shared rate is 5 requests per minute, and 15 of the 20 names came back with the same
+# error. The budget is the provider's to state; the capture's job is to spend inside it.
+PROVIDER_BUDGET = {"limit": None, "remaining": None, "resetAt": None}
+
+# WHAT THE PIPELINE ACTUALLY DID (2026-11-30). The run's own report carries these, so a
+# checkpoint says HOW it spent - not only what it produced.
+PIPELINE_STATS = {}
+
+
 def rpc(pack, tool, args, timeout=120, prefer=None):
     """One JSON-RPC tools/call against a gateway pack.
 
@@ -580,6 +638,15 @@ def rpc(pack, tool, args, timeout=120, prefer=None):
     answer object and the underlying source payload — concatenated in one text run when
     joined. So: parse each block separately, decode up to twice, and pick the first
     document that actually carries what the caller asked for.
+
+    THE SSE FRAME RULE (2026-11-30). A gateway answer is a Server-Sent-Events stream and
+    it can carry MORE THAN ONE JSON-RPC frame. The old parse walked the frames in
+    REVERSE and took the first one it could decode, so a stream whose LAST frame was not
+    the answer was read as a FAILURE — and the call was recorded as `rpc_failed` even
+    though the provider HAD answered. The rule here is the one this docstring already
+    states for content blocks: take the FIRST frame that actually carries a `result`.
+    A stream that carries none IS a real failure — and then its REASON is kept, because
+    a failure nobody can explain is a failure nobody can fix.
     """
     url = f"{GATEWAY}/{pack}/mcp"
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -593,30 +660,65 @@ def rpc(pack, tool, args, timeout=120, prefer=None):
     try:
         raw = urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "ignore")
     except urllib.error.HTTPError as exc:
-        return {"error": f"http_{exc.code}"}
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "ignore")[:300]
+        except Exception:
+            pass
+        return {"error": f"http_{exc.code}", "detail": detail,
+                "credit": _is_credit_error(detail), "rate": _is_rate_error(detail)}
     except Exception as exc:
         return {"error": f"transport: {str(exc)[:120]}"}
-    data = None
+    # EVERY frame the stream carries, in order.
+    frames = []
     try:
-        data = json.loads(raw)
+        frames.append(json.loads(raw))
     except Exception:
-        for line in reversed(raw.splitlines()):
+        for line in raw.splitlines():
             if line.startswith("data: "):
                 try:
-                    data = json.loads(line[6:])
-                    break
+                    frames.append(json.loads(line[6:]))
                 except Exception:
                     pass
-    if not isinstance(data, dict) or "result" not in data:
+    data = None
+    for f in frames:
+        if isinstance(f, dict) and "result" in f:
+            data = f
+            break
+    if data is None:
+        # No frame carried a result: a REAL failure. Keep its reason.
         msg = ""
-        if isinstance(data, dict) and isinstance(data.get("error"), dict):
-            msg = str(data["error"].get("message") or "")
+        for f in frames:
+            if not isinstance(f, dict):
+                continue
+            err = f.get("error")
+            if isinstance(err, dict):
+                msg = str(err.get("message") or err.get("data") or "")
+            elif isinstance(err, str):
+                msg = err
+            if msg:
+                break
+        if not msg:
+            msg = (raw[:200] or "").strip()
         return {"error": (f"rpc_failed: {msg[:140]}" if msg else "rpc_failed"),
-                "detail": msg[:200], "raw": raw[:200],
-                "credit": _is_credit_error(msg)}
+                "detail": msg[:300], "raw": raw[:200], "frames": len(frames),
+                "credit": _is_credit_error(msg), "rate": _is_rate_error(msg)}
     res = data["result"]
     if res.get("isError"):
-        return {"error": "tool_error", "detail": str(res.get("content"))[:300]}
+        detail = str(res.get("content"))[:300]
+        return {"error": "tool_error", "detail": detail,
+                "credit": _is_credit_error(detail), "rate": _is_rate_error(detail)}
+    # THE PROVIDER'S BUDGET, when it states one. Read it here so the caller can spend
+    # inside it rather than discover the wall.
+    meta = res.get("_meta")
+    if isinstance(meta, dict) and isinstance(meta.get("rateLimit"), dict):
+        rl = meta["rateLimit"]
+        try:
+            PROVIDER_BUDGET["limit"] = rl.get("limit")
+            PROVIDER_BUDGET["remaining"] = rl.get("remaining")
+            PROVIDER_BUDGET["resetAt"] = rl.get("resetAt")
+        except Exception:
+            pass
 
     docs = []
     for c in res.get("content", []) or []:
@@ -743,7 +845,8 @@ def call_scanner_band(pct=BAND_PCT, limit=1000):
                             "right": ["OTC"]},
                            {"left": "premarket_change", "operation": op, "right": right}],
                 "columns": ["name", "description", "premarket_change", "premarket_close",
-                            "premarket_volume", "exchange", "close", "volume"],
+                            "premarket_volume", "exchange", "close", "volume",
+                            "market_cap_basic"],
                 "sort": {"sortBy": "premarket_change", "sortOrder": order},
                 "range": [0, limit]}
         req = urllib.request.Request(
@@ -764,7 +867,8 @@ def call_scanner_band(pct=BAND_PCT, limit=1000):
             if len(d) < 7:
                 continue
             rec = dict(zip(["name", "description", "premarket_change", "premarket_close",
-                            "premarket_volume", "exchange", "close", "volume"], d))
+                            "premarket_volume", "exchange", "close", "volume",
+                            "market_cap_basic"], d))
             t = (rec.get("name") or "").upper()
             if not t:
                 continue
@@ -778,6 +882,11 @@ def call_scanner_band(pct=BAND_PCT, limit=1000):
                       "name": rec.get("description"), "exchange": rec.get("exchange"),
                       # THE ANCHOR, from the SAME response - see anchor_health().
                       "ref_close": rec.get("close"),
+                      # THE SEGMENT SIGNAL, from the SAME response (2026-11-30). The
+                      # catalyst pipeline routes the small-cap segment to SEC EDGAR
+                      # first, and this column is what tells it which segment a name is
+                      # in - at ZERO extra requests, because it rides the band pull.
+                      "market_cap": rec.get("market_cap_basic"),
                       # The REGULAR session's volume, from the same response. It is NOT
                       # the tape's `volume` (that is the pre-market print's size); it is
                       # here for the ROLL PROBE, which watches it accumulate.
@@ -1081,9 +1190,11 @@ def fetch_articles(ticker, limit=8, attempts=3):
             return (res if isinstance(res, list) else []), None
         err = out.get("error")
         detail = out.get("detail")
-        if out.get("credit"):
-            # The account is exhausted. Retrying cannot help and would only spend
-            # the run's wall clock: fail fast and let the run REPORT it.
+        if out.get("credit") or out.get("rate"):
+            # The account is exhausted, or the SHARED key is throttling us. Retrying
+            # cannot help and would only spend the run's budget - and, on a shared
+            # key, it would spend the OTHER callers' budget too. Fail fast and let
+            # the run REPORT it (2026-11-30).
             return [], f"{err}: {detail}" if detail else err
         if err == last_err and i + 1 < attempts:
             # THE SAME ERROR TWICE = A DEAD INDEX, NOT A BLIP. Stop here and save the
@@ -1686,8 +1797,8 @@ def _router_error(g):
     return "router_failed"
 
 
-def resolve_catalysts(pool, cutoff, budget, names=None, pcts=None):
-    """The catalyst pipeline: the ARTICLE FEED FIRST, then the router. Both parallel.
+def resolve_catalysts(pool, cutoff, budget, names=None, pcts=None, caps=None):
+    """The catalyst pipeline, SEGMENT-AWARE (2026-11-30).
 
     Returns {ticker: result}, where a result carries the catalyst and its proof:
       why     - the catalyst text
@@ -1699,11 +1810,24 @@ def resolve_catalysts(pool, cutoff, budget, names=None, pcts=None):
       origin  - "article" | "router" | "stale" | "none"
       ref     - the router's evidence string, when the router produced it
 
-    THE ORDER IS THE POINT. The feed is 60-100x cheaper than the router and it
-    answers with a date and a URL, so it goes first and the router's 15-25s is
-    spent only on a name the feed could not date - a press release the feed
-    missed. Measured 2026-11-13: 8 sequential grounded calls cost 264s and 8 of the
-    16 calls on the live tape REFUSED; 8 concurrent calls cost 20.2s.
+    THE ORDER IS THE POINT, AND IT IS NOW SEGMENT-AWARE.
+
+    * A SMALL CAP (< $50M, measured by the scanner's own `market_cap_basic`) goes to
+      SEC EDGAR FIRST. EDGAR is free, dated and checkable; the news vendor's index is
+      a hole for this segment. Measured 2026-11-30: CBIO's newest article was
+      2026-07-30, AEHL's 2026-07-06, MNDR's 2026-05-06 and ZYN had none at all - so
+      the metered leg could not have dated them however healthy it was, while EDGAR
+      dated three of the board's movers for free.
+    * A LARGE CAP (or a name whose cap the scanner did not report) keeps the order it
+      always had: the ARTICLE FEED first, because the vendor indexes it well and its
+      headline is a better catalyst than a filing.
+    * THE ROUTER is last, as always, and only for a name neither leg dated.
+
+    THE METERED LEG IS BOUNDED. The article feed costs 200 credits a name and runs on a
+    SHARED key; the capture now caps the number of names it will ask about, and it
+    reads the provider's own stated budget (`_meta.rateLimit`) instead of discovering
+    the wall. EDGAR-first SHRINKS the pool that reaches the metered leg, so the bound
+    costs reach rather than granting it.
 
     THE CONFIDENCE RULES, in one place:
       * an article catalyst is dated, in-window, checkable AND its direction agrees
@@ -1717,30 +1841,114 @@ def resolve_catalysts(pool, cutoff, budget, names=None, pcts=None):
     """
     names = names or {}
     pcts = pcts or {}
+    caps = caps or {}
     pool = [t for t in pool if t]
     if not pool:
         return {}
-    # PHASE A - the article feed, for every name in the pool. Cheap, and it dates.
-    with _cf.ThreadPoolExecutor(max_workers=CATALYST_WORKERS) as ex:
-        art = dict(zip(pool, ex.map(lambda t: article_catalyst(t, cutoff), pool)))
-    # PHASE B - SEC EDGAR, for the names the feed could not date. FREE, dated and
-    # checkable, and a filing's own 8-K ITEM NUMBERS are a classification in
-    # themselves. It sits BETWEEN the feed and the router because a dated filing
-    # beats an undated summary - and because the router costs $0.02 a call.
-    need_edgar = [t for t in pool if not (art.get(t) or {}).get("in_window")]
+    # THE SEGMENT (2026-11-30). The news vendor's ticker index is a HOLE for the
+    # small-cap segment, and SEC EDGAR is both free and dated, so the SMALL-CAP SEGMENT
+    # goes to EDGAR FIRST and the metered feed is only asked about a name EDGAR could
+    # not date. The segment comes from `market_cap_basic`, which rides the band pull -
+    # ZERO extra requests.
+    #
+    # An UNKNOWN cap is treated as LARGE: the feed stays the first call for it, exactly
+    # as before this build. The switch is only for a name the scanner MEASURED as small.
+    def _cap(t):
+        v = caps.get(t)
+        try:
+            return float(v) if v is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    small = []
+    for t in pool:
+        c = _cap(t)
+        if c is not None and 0 < c < EDGAR_FIRST_CAP:
+            small.append(t)
+    small_set = set(small)
+
+    # PHASE A - SEC EDGAR, for the SMALL-CAP SEGMENT. It is free, dated, checkable, and
+    # it has no metered provider behind it, so it is the cheapest way to date a name in
+    # the segment the vendor does not index. Measured 2026-11-17: of the thirteen
+    # nano-cap movers the vendor could not explain, EIGHT had a catalyst-bearing filing
+    # inside the window.
     edg = {}
+    if small:
+        ciks = edgar_ticker_ciks()
+        with _cf.ThreadPoolExecutor(max_workers=EDGAR_WORKERS) as ex:
+            edg = dict(zip(small,
+                           ex.map(lambda t: edgar_catalyst(t, cutoff, ciks), small)))
+
+    # PHASE B - the METERED article feed, for the names EDGAR has not dated. It is
+    # BOUNDED twice over: by ARTICLE_BUDGET names, and by the provider's own stated
+    # budget when it has told us. Measured 2026-11-30 08:30 ET: the feed failed on 15 of
+    # the 20 pool names with ONE identical error string, and the capture could not say
+    # why, because it kept only a count. The provider states its own budget on every
+    # answer; the capture reads it and spends inside it.
+    dated_by_edgar = set(t for t in pool if (edg.get(t) or {}).get("why"))
+    need_article_all = [t for t in pool if t not in dated_by_edgar]
+    article_skipped = ""
+    rem = PROVIDER_BUDGET.get("remaining")
+    if need_article_all and isinstance(rem, (int, float)) and rem <= ARTICLE_BUDGET_RESERVE:
+        article_skipped = ("provider budget exhausted "
+                           f"(remaining={rem} <= reserve={ARTICLE_BUDGET_RESERVE})")
+        need_article = []
+    else:
+        need_article = need_article_all[:ARTICLE_BUDGET]
+    art = {}
+    if need_article:
+        # THE LEG RUNS IN CHUNKS, AND THE BUDGET IS RE-READ BETWEEN THEM. The provider's
+        # own `remaining` is only known once a call has answered, so a single up-front
+        # check can only see what the PREVIOUS run left. Measured 2026-11-30 10:45 ET:
+        # the provider's budget stood at 5 of 200 - and the 08:30 fire that morning had
+        # failed 15 of its 20 names against exactly that wall. So the leg asks in small
+        # chunks and asks the provider again before each one: the overshoot is bounded
+        # by ONE chunk, and the capture stops while there is still budget to keep.
+        chunks = [need_article[i:i + ARTICLE_WORKERS]
+                  for i in range(0, len(need_article), ARTICLE_WORKERS)]
+        for chunk in chunks:
+            rem = PROVIDER_BUDGET.get("remaining")
+            if isinstance(rem, (int, float)) and rem <= ARTICLE_BUDGET_RESERVE:
+                article_skipped = (
+                    (article_skipped + "; ") if article_skipped else "") + (
+                    f"provider budget exhausted after {len(art)} name(s) "
+                    f"(remaining={rem} <= reserve={ARTICLE_BUDGET_RESERVE})")
+                break
+            with _cf.ThreadPoolExecutor(max_workers=ARTICLE_WORKERS) as ex:
+                art.update(dict(zip(chunk,
+                                    ex.map(lambda t: article_catalyst(t, cutoff), chunk))))
+
+    # PHASE C - SEC EDGAR for the LARGE-CAP names the feed could not date. The small
+    # caps already had their EDGAR turn in PHASE A; asking again would spend a second
+    # request on a filing that was not there.
+    need_edgar = [t for t in pool
+                  if t not in small_set and not (art.get(t) or {}).get("in_window")]
     if need_edgar:
         ciks = edgar_ticker_ciks()
         with _cf.ThreadPoolExecutor(max_workers=EDGAR_WORKERS) as ex:
-            edg = dict(zip(need_edgar,
-                           ex.map(lambda t: edgar_catalyst(t, cutoff, ciks), need_edgar)))
-    # PHASE C - the router, only for the names NEITHER the feed nor EDGAR dated, and
+            edg.update(dict(zip(need_edgar,
+                                ex.map(lambda t: edgar_catalyst(t, cutoff, ciks), need_edgar))))
+
+    # PHASE D - the router, only for the names NEITHER the feed nor EDGAR dated, and
     # never more than the budget.
     need = [t for t in pool
             if not (art.get(t) or {}).get("in_window")
             and not (edg.get(t) or {}).get("why")][:budget]
     with _cf.ThreadPoolExecutor(max_workers=CATALYST_WORKERS) as ex:
         gnd = dict(zip(need, ex.map(lambda t: call_grounded(t, names.get(t)), need)))
+
+    PIPELINE_STATS.update({
+        "pool": len(pool),
+        "small": len(small),
+        "edgar_first": len(dated_by_edgar),
+        "article_candidates": len(need_article_all),
+        "article_asked": len(need_article),
+        "article_budget": ARTICLE_BUDGET,
+        "article_skipped": article_skipped,
+        "provider_limit": PROVIDER_BUDGET.get("limit"),
+        "provider_remaining": PROVIDER_BUDGET.get("remaining"),
+        "provider_reset": PROVIDER_BUDGET.get("resetAt"),
+    })
 
     out = {}
     for t in pool:
@@ -2041,7 +2249,10 @@ def build(date_str, checkpoint, top_n=8):
                           or (movers.get(tk) or {}).get("name")
                           or (trending.get(tk) or {}).get("name"))
     pool_pcts = {tk: (pm_rows.get(tk) or {}).get("pct") for tk in pool}
-    cats = resolve_catalysts(pool, run_dt, top_n, pool_names, pool_pcts)
+    # THE SEGMENT SIGNAL for the catalyst pipeline (2026-11-30): the scanner's own
+    # `market_cap_basic`, carried on the band rows from the SAME pull that priced them.
+    pool_caps = {tk: (pm_rows.get(tk) or {}).get("market_cap") for tk in pool}
+    cats = resolve_catalysts(pool, run_dt, top_n, pool_names, pool_pcts, pool_caps)
 
     rows = []
     stale_dropped = []          # names whose catalyst was rejected as too old
@@ -2276,6 +2487,26 @@ def build(date_str, checkpoint, top_n=8):
             # THE CATALYST PIPELINE's own ledger, so the run reports what it spent.
             "catalyst_pool": len(pool),
             "article_errors": sum(1 for c in cats.values() if c.get("error")),
+            # THE ARTICLE LEG'S OWN REFUSAL REASONS (2026-11-30). A failure whose
+            # REASON is known is a failure that can be acted on; the count alone left
+            # the 2026-11-30 08:30 fire (15 of 20 names, ONE identical error string)
+            # impossible to explain after the fact.
+            "article_error_reasons": sorted({c.get("error") for c in cats.values()
+                                             if c.get("error")}),
+            "article_rate_limited": sum(1 for c in cats.values()
+                                        if c.get("error") and _is_rate_error(c.get("error"))),
+            "article_credit_blocked": sum(1 for c in cats.values()
+                                          if c.get("error") and _is_credit_error(c.get("error"))),
+            # WHAT THE SEGMENT-AWARE PIPELINE DID (2026-11-30).
+            "pipeline_small": PIPELINE_STATS.get("small"),
+            "pipeline_edgar_first": PIPELINE_STATS.get("edgar_first"),
+            "pipeline_article_candidates": PIPELINE_STATS.get("article_candidates"),
+            "pipeline_article_asked": PIPELINE_STATS.get("article_asked"),
+            "pipeline_article_budget": PIPELINE_STATS.get("article_budget"),
+            "pipeline_article_skipped": PIPELINE_STATS.get("article_skipped") or None,
+            "provider_limit": PIPELINE_STATS.get("provider_limit"),
+            "provider_remaining": PIPELINE_STATS.get("provider_remaining"),
+            "provider_reset": PIPELINE_STATS.get("provider_reset"),
             # THE ROUTER'S OWN FAILURE COUNT - the second leg, counted on its own so
             # the reply can name WHICH leg failed instead of saying "provider error".
             "router_errors": sum(1 for c in cats.values() if c.get("router_error")),
@@ -2438,6 +2669,17 @@ def main():
           f"(article={res.get('catalyst_article')}, edgar={res.get('catalyst_edgar')}, "
           f"router={res.get('catalyst_router')}), "
           f"pool={res.get('catalyst_pool')}, article_errors={res.get('article_errors')}, "
+          # THE SEGMENT-AWARE PIPELINE'S OWN LEDGER (2026-11-30). The reply must be
+          # able to say HOW the run spent, and a failure's REASON must survive the run.
+          f"segment_small={res.get('pipeline_small')}, "
+          f"edgar_first={res.get('pipeline_edgar_first')}, "
+          f"article_asked={res.get('pipeline_article_asked')}"
+          f"/{res.get('pipeline_article_candidates')} "
+          f"(budget={res.get('pipeline_article_budget')}"
+          f"{', SKIPPED: ' + res.get('pipeline_article_skipped') if res.get('pipeline_article_skipped') else ''}), "
+          f"provider_budget={res.get('provider_remaining')}/{res.get('provider_limit')}"
+          f"{' resets ' + str(res.get('provider_reset')) if res.get('provider_reset') else ''}, "
+          f"rate_limited={res.get('article_rate_limited')}, "
           f"router_errors={res.get('router_errors')}, "
           f"sign_conflicts={res.get('sign_conflicts')}, "
           f"empty_dropped={len(res.get('empty_dropped') or [])}, "

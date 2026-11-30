@@ -32,7 +32,7 @@ USAGE
       [--tape <tape.jsonl>] [--digest <board.md>] [--skipped <marker.md>] [--slot 0830]
 """
 
-# CHECKER_VERSION: 2026-11-28.1
+# CHECKER_VERSION: 2026-11-30.1
 #
 # THE VERSION MARKER. Every other run-time dependency in this fleet carries one -
 # CAPTURE_SCRIPT_VERSION (capture), PREOPEN_DIGEST_V2 / PREOPEN_EDGAR_DATE_V1
@@ -51,7 +51,12 @@ USAGE
 # PASSED all 179 of its checks - on a tape where 15.3% of the priced rows had a
 # FLIPPED sign and the worst was off by 177 points. The gate verified the tape's SHAPE
 # and never asked whether its MOVES were real. Now it does.
-CHECKER_VERSION = "2026-11-28.1"
+#
+# 2026-11-30.1 adds THE SEGMENT-AWARE PIPELINE RULES: the gate now demands that the
+# capture routes the small-cap segment to SEC EDGAR first, that the segment signal
+# rides the band pull it already makes, that the metered article leg is BOUNDED by
+# the provider's own stated budget, and that a provider failure keeps its REASON.
+CHECKER_VERSION = "2026-11-30.1"
 
 import argparse
 import datetime
@@ -103,7 +108,7 @@ DATE_RULE_EFFECTIVE = "2026-11-17"
 # The capture script the procedure must demand. The version moves when the capture's
 # MEASURED OUTPUT changes, so a stale copy cannot win the fetch ladder and publish a
 # different number than the board.
-CAPTURE_VERSION = "2026-11-28.1"
+CAPTURE_VERSION = "2026-11-30.1"
 # ---------------------------------------------------------------------------
 # THE ANCHOR RULE (2026-11-26).
 # ---------------------------------------------------------------------------
@@ -578,13 +583,86 @@ def check_script(path):
           "the capture maps a ticker to its CIK (the SEC's own ticker file)")
     # The EDGAR leg must sit BETWEEN the article feed and the router: a dated
     # filing beats an undated summary, and the router is the metered leg.
+    #
+    # SEGMENT-AWARE (2026-11-30). The order is now PER SEGMENT: a small cap
+    # (< $50M, measured by the scanner's own market_cap_basic) goes to EDGAR
+    # FIRST, because the news vendor's ticker index is a hole in that segment;
+    # a large cap keeps the article feed first. BOTH orders must be present in
+    # the source, so the check demands the EDGAR-FIRST block AND the article-first
+    # block, rather than one fixed order that a segment-aware build cannot satisfy.
+    m_small_first = re.search(
+        r"EDGAR_FIRST_CAP.*?small\s*=.*?edgar_catalyst\(t, cutoff, ciks\),\s*small\)",
+        t, re.S)
+    check(m_small_first is not None,
+          "the capture routes the SMALL-CAP segment to SEC EDGAR FIRST (the vendor's "
+          "index is a hole below the cap, and EDGAR is free and dated)")
+    m_article_first = re.search(
+        r"need_article.*?article_catalyst\(t, cutoff\)", t, re.S)
+    check(m_article_first is not None,
+          "the metered article feed is still consulted for the names EDGAR could not "
+          "date - it is the leg that dates a large cap")
     m_ph = re.search(r"def resolve_catalysts.*?article_catalyst\(t, cutoff\).*?"
                      r"edgar_catalyst\(t, cutoff.*?call_grounded\(t, names", t, re.S)
     check(m_ph is not None,
-          "the pipeline order is article feed -> EDGAR -> router (a dated filing beats "
-          "an undated summary, and the router costs money)")
+          "the pipeline still ends at the router (a dated filing beats an undated "
+          "summary, and the router costs money)")
     check("EDGAR_ITEMS" in t and "sec_edgar" in t,
           "a filing's own 8-K ITEM NUMBERS are used as the catalyst classification")
+
+    # ------------------------------------------------------------------
+    # THE SEGMENT SIGNAL MUST BE FREE (2026-11-30).
+    #
+    # The segment comes from `market_cap_basic`, which rides the band pull the
+    # capture ALREADY makes. A build that fetched caps in a second request would
+    # have spent a request per name to learn what one extra column says for
+    # free.
+    # ------------------------------------------------------------------
+    check("market_cap_basic" in t,
+          "the capture's scanner pull carries market_cap_basic - the segment signal "
+          "costs no extra request")
+    check(re.search(r"caps\.get\(t\)", t) is not None,
+          "the segment is derived from the cap the scanner published - a column that is "
+          "pulled and never used segments nothing")
+    check("EDGAR_FIRST_CAP = 50_000_000" in t,
+          "the segment cut is $50M - the same cut the board's size split publishes")
+    check(re.search(r"def resolve_catalysts\([^)]*caps", t) is not None,
+          "the capture hands the segment signal to the catalyst pipeline")
+
+    # ------------------------------------------------------------------
+    # THE METERED LEG IS BOUNDED (2026-11-30).
+    #
+    # Measured 2026-11-30 08:30 ET: the article feed failed on 15 of the 20 pool
+    # names with ONE identical error string, and the capture could not say why.
+    # The provider states its own budget on every answer (`_meta.rateLimit` =
+    # {limit, remaining, resetAt}) and the capture must READ it and spend inside
+    # it, rather than discovering the wall by failing.
+    # ------------------------------------------------------------------
+    check("ARTICLE_BUDGET" in t and re.search(r"ARTICLE_BUDGET\s*=\s*\d+", t) is not None,
+          "the metered article leg is BOUNDED by a named budget")
+    check(re.search(r"\[:ARTICLE_BUDGET\]", t) is not None,
+          "the metered leg's budget is APPLIED - a constant that is never applied "
+          "bounds nothing")
+    check(re.search(r"for chunk in chunks:", t) is not None,
+          "the metered leg asks in CHUNKS - one burst cannot outrun a shared budget")
+    check(re.search(r"rem = PROVIDER_BUDGET\.get\(\"remaining\"\)", t) is not None,
+          "the metered leg RE-READS the provider's budget between chunks - the "
+          "provider's own number is the only one that moves")
+    check("rateLimit" in t,
+          "the capture reads the provider's OWN stated budget (_meta.rateLimit) "
+          "instead of discovering the wall by failing")
+    check("PROVIDER_BUDGET" in t,
+          "the provider's stated budget is carried on the run")
+    check(re.search(r"article_error_reasons", t) is not None,
+          "a provider failure keeps its REASON - a count is not a cause")
+    check("_is_rate_error" in t,
+          "a rate/quota refusal is recognised as its own class (it is neither a "
+          "credit failure nor 'no news')")
+    # The SSE FRAME RULE: the old parse took the LAST frame, so a stream whose
+    # last frame was not the answer was read as a failure.
+    check(re.search(r"for f in frames:\s*\n\s*if isinstance\(f, dict\) and \"result\" in f", t)
+          is not None,
+          "the capture takes the FIRST frame that carries a result - the old parse "
+          "took the last frame and read a good answer as a failure")
 
     # ------------------------------------------------------------------
     # THE RETRY BELONGS ON THE CHEAP LEG (2026-11-17).

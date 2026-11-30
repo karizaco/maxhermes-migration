@@ -679,8 +679,8 @@ def m_router_before_article(tape, digest, repo):
     capture that spends the router first spends 98% of its wall clock there.
     """
     p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
-    mutate(p, "art = dict(zip(pool, ex.map(lambda t: article_catalyst(t, cutoff), pool)))",
-           "art = {}")
+    mutate(p, "ex.map(lambda t: article_catalyst(t, cutoff), chunk)))",
+           "ex.map(lambda t: call_grounded(t, names.get(t)), chunk)))")
     mutate(p, "gnd = dict(zip(need, ex.map(lambda t: call_grounded(t, names.get(t)), need)))",
            "gnd = dict(zip(need, ex.map(lambda t: call_grounded(t, names.get(t)), need)))"
            "  # router first")
@@ -1153,6 +1153,110 @@ def m_budget_cause_restored(tape, digest, repo):
     return True
 
 
+def m_no_edgar_first(tape, digest, repo):
+    """The capture stops routing the SMALL-CAP SEGMENT to SEC EDGAR first.
+
+    Measured 2026-11-30: the news vendor's index held CBIO's newest article at
+    2026-07-30, AEHL's at 2026-07-06, MNDR's at 2026-05-06 and NOTHING for ZYN, so
+    the metered leg could not have dated that segment however healthy it was -
+    while EDGAR dated three of the board's movers for free. A build that asks the
+    metered leg first for a name EDGAR could have dated spends 200 credits to learn
+    what a free filing already said.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "ex.map(lambda t: edgar_catalyst(t, cutoff, ciks), small)))",
+           "ex.map(lambda t: edgar_catalyst(t, cutoff, ciks), pool)))")
+    return True
+
+
+def m_no_market_cap_column(tape, digest, repo):
+    """The capture stops pulling the segment signal.
+
+    `market_cap_basic` rides the band pull it ALREADY makes, so the segment is free.
+    A build that drops the column cannot tell a small cap from a large one, and the
+    EDGAR-first route never fires.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "market_cap_basic", "market_cap_absent", replace_all=True)
+    return True
+
+
+def m_no_article_budget(tape, digest, repo):
+    """The metered leg's budget is never APPLIED.
+
+    A constant that is declared and not used bounds nothing, and the leg is the one
+    that costs 200 credits a name on a SHARED key.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "need_article = need_article_all[:ARTICLE_BUDGET]",
+           "need_article = need_article_all")
+    return True
+
+
+def m_no_provider_budget(tape, digest, repo):
+    """The capture stops reading the provider's OWN stated budget.
+
+    Every answer carries `_meta.rateLimit` = {limit, remaining, resetAt}. Measured
+    2026-11-30 15:35 UTC: limit 200, remaining 43, reset 2026-12-01. A build that
+    does not read it discovers the wall by failing - 15 of 20 names, one identical
+    error string, and no way to say why.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "rateLimit", "rlBudget", replace_all=True)
+    return True
+
+
+def m_error_reason_dropped(tape, digest, repo):
+    """A provider failure keeps only a COUNT and loses its REASON.
+
+    Measured 2026-11-30 08:30 ET: the article leg failed on 15 of the 20 pool names
+    with ONE identical error string, and the capture could not say why - because it
+    kept a count and a count is not a cause.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, '"article_error_reasons":', '"article_error_count_only":')
+    return True
+
+
+def m_no_rate_recogniser(tape, digest, repo):
+    """A rate/quota refusal is no longer its own class.
+
+    A throttle is neither a credit failure nor "no news", and a capture that treats
+    it as either burns its budget retrying into a wall - on a SHARED key, that is
+    the other callers' budget too.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "_is_rate_error", "_is_quota_error", replace_all=True)
+    return True
+
+
+def m_last_frame_parse(tape, digest, repo):
+    """The SSE parse goes back to taking the LAST frame.
+
+    The old parse walked the frames in reverse and took the first one it could
+    decode, so a stream whose LAST frame was not the answer was read as a FAILURE
+    - the call was recorded as `rpc_failed` even though the provider had answered.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p,
+           '    for f in frames:\n        if isinstance(f, dict) and "result" in f:',
+           '    for f in reversed(frames):\n        if isinstance(f, dict) and "result" in f:')
+    return True
+
+
+def m_no_chunked_budget(tape, digest, repo):
+    """The metered leg stops re-reading the provider's budget between chunks.
+
+    Measured 2026-11-30 10:45 ET: the provider's budget stood at 5 of 200, and the
+    08:30 fire that morning had failed 15 of its 20 names against exactly that wall.
+    A leg that asks the provider ONCE, before it starts, cannot see the wall - it can
+    only see what the previous run left.
+    """
+    p = os.path.join(repo, "cloud-prompts", "_shared", "preopen_capture.py")
+    mutate(p, "for chunk in chunks:", "for chunk in chunks[:1]:")
+    return True
+
+
 CASES = [
     # (name, expect_pass, mutator, fixture_builder)
     ("a conforming tape + board passes the checker", True, None),
@@ -1232,6 +1336,25 @@ CASES = [
      m_capture_stops_counting_the_degradation),
     ("a capture that counts the coverage degradation TWICE is caught", False,
      m_capture_counts_the_degradation_twice),
+    # THE SEGMENT-AWARE PIPELINE (2026-11-30). The metered article leg failed on 15
+    # of the 20 pool names at 08:30 with ONE identical error string and the capture
+    # could not say why, because it kept a count and a count is not a cause.
+    ("a capture that stops routing the SMALL-CAP segment to EDGAR first is caught", False,
+     m_no_edgar_first),
+    ("a capture that stops pulling the segment signal is caught", False,
+     m_no_market_cap_column),
+    ("a capture whose metered-leg budget is never APPLIED is caught", False,
+     m_no_article_budget),
+    ("a capture that stops reading the provider's own stated budget is caught", False,
+     m_no_provider_budget),
+    ("a capture that drops a provider failure's REASON is caught", False,
+     m_error_reason_dropped),
+    ("a capture that cannot recognise a rate/quota refusal is caught", False,
+     m_no_rate_recogniser),
+    ("a capture that takes the LAST SSE frame again is caught", False,
+     m_last_frame_parse),
+    ("a capture that stops re-reading the provider's budget between chunks is caught",
+     False, m_no_chunked_budget),
     # THE RETRY POLICY AND THE TWO LEGS' ACCOUNTING (2026-11-17).
     ("a capture that asks the grounded router ONCE is caught", False, m_no_router_retry),
     ("a capture that does not stop the metered feed on a repeated error is caught", False,
