@@ -1,6 +1,6 @@
 # Cloud Mavis cron: preopen-catalyst-capture (cron #92)
 
-PROCEDURE_VERSION: 2026-11-28.1
+PROCEDURE_VERSION: 2026-11-30.1
 
 Captures the pre-open **catalyst tape**: for each US stock materially moving pre-market or at the
 open, record WHO / WHAT / WHEN, with ground-truth prices. Cron #17 (`us-stocks-in-play`,
@@ -187,9 +187,15 @@ for U in \
   # where the scanner's `close` column is a live price rather than the previous close.
   # The probe settles it with the scanner's own figures - a settled close does not
   # move, a live price does - so no calendar and no second source are involved.
-  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-11-28.1' "$S.tmp" 2>/dev/null \
+  # 2026-11-30.1 adds THE SEGMENT-AWARE PIPELINE: SEC EDGAR is consulted FIRST for the
+  # small-cap segment, the metered article leg is bounded by the provider's own stated
+  # budget, and a provider failure keeps its REASON. Measured 2026-11-30 08:30 ET: the
+  # article feed failed on 15 of the 20 pool names with ONE identical error string, and
+  # the capture could not say why - because it kept only a count.
+  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-11-30.1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_ANCHOR_GUARD_V1' "$S.tmp" 2>/dev/null \
-     && grep -q 'CAPTURE_ANCHOR_ROLL_V1' "$S.tmp" 2>/dev/null; then
+     && grep -q 'CAPTURE_ANCHOR_ROLL_V1' "$S.tmp" 2>/dev/null \
+     && grep -q 'CAPTURE_EDGAR_FIRST_V1' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
@@ -343,7 +349,7 @@ for U in \
   # the capture was in (`aligned` before the open, `rolled` after it) and carries the
   # scanner's published close beside its anchor, so a tape written after the open is
   # checked against evidence instead of being refused.
-  if grep -q 'CHECKER_VERSION: 2026-11-28.1' "$K.tmp" 2>/dev/null; then
+  if grep -q 'CHECKER_VERSION: 2026-11-30.1' "$K.tmp" 2>/dev/null; then
     mv -f "$K.tmp" "$K"; break
   fi
   rm -f "$K.tmp"
@@ -644,17 +650,61 @@ scan still contributes the names that have not moved yet. Two rules follow:
 that merely restates the price move, and drops one whose source was a filing index rather than
 news — a name with no findable catalyst is left with no catalyst, which is the honest result.
 
-**THE CATALYST PIPELINE — ARTICLE FIRST, THEN EDGAR, THEN THE ROUTER, ALL IN PARALLEL**
+**THE CATALYST PIPELINE — SEGMENT-AWARE (2026-11-30): EDGAR FIRST FOR SMALL CAPS, THEN THE
+ARTICLE FEED, THEN THE ROUTER**
 
-**The article feed goes FIRST.** It costs **0.21–0.24 s** per name and it answers directly,
-with the publication stamp and the article URL; the router costs **15 s** when it answers and
+**THE ORDER IS NOW SEGMENT-AWARE, AND THE SEGMENT COMES FROM THE SCANNER WE ALREADY PULL.**
+
+The band pull now carries **`market_cap_basic`** — one more column on the POST that was
+already being made, so the signal is **free**. At the **$50M cut** (the same cut the
+board's size split uses) the pipeline is:
+
+| the name | the order | why |
+|---|---|---|
+| **small cap** (< $50M) | **EDGAR → article feed → router** | the vendor's index is a hole here |
+| large cap (≥ $50M) | article feed → EDGAR → router | unchanged: the vendor indexes it well |
+| cap unknown | article feed → EDGAR → router | unchanged: the switch needs a MEASURED cap |
+
+**Why the small-cap segment flips.** Measured 2026-11-30 on the 08:30 pool: **CBIO**'s newest
+article was **2026-07-30**, **AEHL**'s **2026-07-06**, **MNDR**'s **2026-05-06** and **ZYN**
+had **none at all** — so with the four-day staleness window the metered leg could not have
+dated them *however healthy it was*. EDGAR dated **three of the board's movers for free** on
+the same run (VWAV 11-27, QNME 11-30, LIND 11-30) against the feed's **one**. The 2026-11-17
+measurement said the same thing about the vendor's index: **eight of thirteen** nano-cap
+movers had **zero articles ever**.
+
+**THE METERED LEG IS NOW BOUNDED.** The article feed costs **200 credits a name** and runs on
+a **SHARED key** — its own schema says *"5 requests per minute across all callers"*, and every
+answer carries the provider's own budget: `_meta.rateLimit` = `{limit, remaining, resetAt}`
+(measured 2026-11-30 10:45 ET: **limit 200, remaining 5, reset 2026-12-01T00:00:00Z**).
+The capture now (a) asks EDGAR first, so fewer names reach the metered leg at all, (b) caps
+the metered leg at **8 names**, and (c) asks the provider **again between chunks**, so the
+overshoot is bounded by one chunk and the capture stops while there is still budget to
+keep. The bound costs REACH rather than granting it: EDGAR-first shrinks the pool that
+reaches the metered leg.
+
+**THAT BUDGET IS WHAT THE 2026-11-30 08:30 FIRE HIT.** The provider's own `remaining` stood
+at **5 of 200** — and that fire asked about 20 names with up to 3 attempts each. **Five
+answered; fifteen did not**, all with one identical error string. The capture could not say
+why, because it kept a count. It is now the FIRST thing the run reports.
+
+**A FAILURE KEEPS ITS REASON.** Measured 2026-11-30 08:30 ET: the feed failed on **15 of the
+20 pool names with ONE identical error string**, and the capture could not say why — it kept a
+count and a count is not a cause. The capture now parses **every** frame of the gateway's
+SSE stream (the old parse took the LAST frame, so a stream whose last frame was not the
+answer was read as a failure), keeps the provider's own message, recognises a **rate/quota
+refusal** as its own class (it is not a credit failure and it is not "no news"), and reports
+`article_error_reasons=`, `rate_limited=` and `provider_budget=` in the run's own line.
+
+**The article feed goes FIRST for a large cap.** It costs **0.21–0.24 s** per name and it answers
+directly, with the publication stamp and the article URL; the router costs **15 s** when it answers and
 **21 s** when it *refuses*. Measured 2026-11-13 at 22:49 ET on 8 large names: the direct feed
 returned a dated article for **6 of 8**, while the router's own polygon path returned
 `tool_error` on **4 of the same 8**. The router is 60–100× more expensive and less reliable
 at the one thing it cannot do — say WHEN.
 
-**SEC EDGAR IS THE SOURCE OF RECORD, AND IT SITS BETWEEN THE FEED AND THE ROUTER
-(2026-11-17).** The news vendor's TICKER INDEX is the capture's only news path, and for a
+**SEC EDGAR IS THE SOURCE OF RECORD, AND FOR THE SMALL-CAP SEGMENT IT GOES FIRST
+(2026-11-17, extended 2026-11-30).** The news vendor's TICKER INDEX is the capture's only news path, and for a
 nano-cap it is a hole. Measured 2026-11-17 on the thirteen movers the 2026-11-16
 checkpoints could not explain: **eight of them have ZERO articles in the index ever**,
 and the other five hold articles from 2024–2026-07 — **ZERO of the thirteen had an
