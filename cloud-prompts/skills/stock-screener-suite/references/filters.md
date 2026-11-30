@@ -181,7 +181,7 @@ ticker, batched into ≤ 12 calls for the Focus list).
 
 `D_qullamaggie_ep` gates the gap on `adv_dollar_20d >= $50M`, and that gate is a
 **large-cap filter wearing a gate's clothes**: measured against 129 entry-reaction
-rows in the operator's own journal, it deleted **38 of the 64 gap-10% entries (29.5%)**
+rows in the trading journal, it deleted **38 of the 64 gap-10% entries (29.5%)**
 — and the 38 it deleted have a **median market cap of $1.1B**, against a 25th
 percentile of $385M for the book. A gate that deletes a third of the population
 leaves no trace, and no reader can see that those names existed.
@@ -400,7 +400,7 @@ This is the "screen within a screen" — runs on top of any other list, not as a
 **A coil is a contraction.** The branch used to require `atr_7d / atr_65d >= 1.05`
 — volatility **expansion** — and called it anticipation. On the 2026-11-27 session
 that fired on **516 names (4.96% of the US universe)** and matched **1 of the 358**
-operator's own labelled winners (0.3%). A screen that fires on one name in twenty
+journal's own labelled winners (0.3%). A screen that fires on one name in twenty
 and finds nothing is a market list, not a setup screen.
 
 The shipped filter is now the published coil, leg by leg. Measured ALONE and
@@ -716,7 +716,7 @@ the front end carries no stress premium over the long end.
 ## U. Bonde — Delayed Entry Point (DEP)
 
 The branch family covers the entry reaction, not the reaction that comes *after* a
-base. The operator's own journal carries **118 delayed-reaction rows across 9 label
+base. The journal's own journal carries **118 delayed-reaction rows across 9 label
 spellings**, and no existing branch reached them: the suite's coverage of that
 archetype was **76.8% from `A_stockbee_4pct` alone** — and the entries it missed
 were exactly the ones that moved less than +4% on the day, because a 4%-breakout
@@ -768,6 +768,151 @@ only screen that does **not** require a big day.
 
 The sort key is `vol_vs_adv30 DESC` — the strongest volume expansion into the move,
 not the size of the move.
+
+> **The journal is winners only.** Every rate above describes what the screens
+> matched, not evidence that they have edge. The fleet's own
+> `derived/setup-journal.csv` — 450 rows, including the fades and the reversals —
+> is the control that would settle it, and it is **not joined**.
+
+---
+
+## V. peoplewish — Shoryuken (impulse, tight red day, buy over the tight day's high)
+
+The shoryuken screen is **peoplewish's own setup**: every shoryuken row in the
+trading journal carries `archetype_source = "peoplewish 'shoryuken'"`. It is a
+LIVE branch (`V_peoplewish_shoryuken`) and it **folds into the `peoplewish`
+stylist bucket** — see `references/tiering.md`. The bucket count stays FIVE and
+the Focus / Tier-A thresholds do not move.
+
+The structure was read off the journal's own rows, and the worked example is
+HIMS on 2025-05-01:
+
+| session | what it is | HIMS |
+|---|---|---|
+| 2025-04-29 (E-3) | the big move up | +23.03% |
+| 2025-04-30 (E-1) | the big red day AND the tight day | −5.54%, range 6.47% vs the impulse day's 14.24% |
+| 2025-05-01 (E) | the buy fills over the tight day's high | +9.24%, journal `entry_high` 36.685 |
+
+**The branch is evaluated ON session E** — the session the buy fills, over the
+tight day's high. In the SQL, E is the row's own date, so `E-1` is `LAG(close, 1)`
+and so on.
+
+### The five legs
+
+| leg | rule | calibrated threshold |
+|---|---|---|
+| the impulse | the best 1- or 2-session advance ending at **E-2, E-3 or E-4** | **≥ +10%** |
+| the red day | the close at E-1 against the close at E-2 | **≤ −2%** |
+| the tight day | E-1's range (high − low) is **strictly smaller** than the impulse day's range | **REQUIRED** |
+| extended from the 10 | the close at the END of the impulse, against the 10-session mean | **≥ +10%** |
+| holding a rising 5 or 10 | see below | **either** |
+
+The impulse end offset is the one with the **largest** advance; ties go to the
+smallest offset (E-2 before E-3 before E-4). The tight-day test and the
+extended-from-the-10 test both read THAT offset, so the branch is not "any tight
+day" but "the tight day that follows the impulse it is paired with".
+
+**Rising 5 or 10** is *not* a plain trailing mean, and this is the one part of
+the definition that reads wrong at first glance:
+
+```sql
+-- rising 5
+close_1d_ago > sma5 AND sma5 > (sma5 * 5 - close) / 4
+-- rising 10
+close_1d_ago > sma10 AND sma10 > (sma10 * 10 - close - close_1d_ago) / 9
+```
+
+The second one subtracts **two** closes and divides by **nine**. It is not the
+10-session mean of the previous session; porting it as one is the single most
+likely way to get this screen wrong, and it is written out longhand in the
+emitter for exactly that reason.
+
+### Measured
+
+Against the trading journal, and against live shibui on the **2026-11-27**
+session:
+
+| | names | detail |
+|---|---|---|
+| journal's own US shoryuken rows | 17 | the 24 journal rows, 17 of them US (NYSE/NASDAQ/AMEX) with an exact date |
+| **caught by the branch** | **6 of 17** | **ALTO, ARWR, GEOS, ONCY, KULR, QBTS** |
+| live US universe that session | 10,398 | exchange-filtered names with a valid 20-session ADV |
+| **published by the branch** | **38** | **0.37% of the universe** |
+
+The 38 live names: ABLV, ACIU, AKAN, AMCI, ARMP, ARVN, BDRX, BYSI, CD, CELU,
+CNF, DGZ, DNTH, EDSA, ELOX, FUFU, GMM, IAM, IZM, KRRO, MBRX, MRNX, MSS, NERV,
+OCGN, ONEG, PHOE, PLAG, POWW, PTHS, RMSG, RNAC, SOWG, UCL, VEEA, VIVS, WETO,
+YOUL. The SQL and the Python predicate were run over the SAME universe and
+return the SAME 38 names — the port was verified name-for-name, not by count.
+
+The sort key is `impulse_move_pct DESC` — the size of the impulse that preceded
+the tight red day, which is what separates a good shoryuken from a marginal one.
+On 2026-11-27 the range is **11.63% to 285.1%**.
+
+### The pre-filter is NOT applied — and that is measured, not assumed
+
+This branch is the **only** sub-screen in the suite that runs without the
+house pre-filter (`close > 3`, `market_cap > $300M`, `avg_volume_30d > 100k`).
+The reason is the size of the book it would leave, measured on 2026-11-27:
+
+| pre-filter leg | names left of the 38 |
+|---|---|
+| `market_cap > $300M` | **6** (ARVN, CD, DNTH, IAM, PHOE, POWW) |
+| `close > $3` | **15** |
+| `avg_volume_30d > 100k` | **17** |
+
+Two of the 38 (DGZ, MRNX) have **no valuation row at all**, so a
+`market_cap > $300M` join deletes them on the join rather than on the floor.
+A shoryuken is a small-cap momentum setup: the journal's own winners include
+KULR, QBTS, ONCY and GEOS, and a floor that deletes 32 of 38 names would delete
+the setup it exists to find.
+
+`G_peoplewish` — the other branch in this family — is **untouched**: it applies
+the market-cap floor itself, exactly as before, and its published names did not
+move (427 passing names on 2026-11-27, before and after).
+
+---
+
+## W. Reference definition — O'Neill's High Tight Flag (NOT a sweep branch)
+
+**This section is a definition, not a screen.** There is no `H_*` branch for it,
+deliberately.
+
+William O'Neill's high tight flag (HTF): a stock that has advanced **≥ 25%**
+within a short window, whose **25-day flag** has not retraced more than **15%**
+from its high (nor more than 10% from its low), which then breaks out on
+**≥ 1.4×** 50-session average volume, above its 50-session mean.
+
+**The flag window EXCLUDES today.** A window that includes today's high can
+never be broken out of, so the flag is measured on the sessions before E.
+
+### Why it is not a live branch
+
+O'Neill's canonical 15% retrace ceiling matches **0 of the journal's own 21 US
+HTF rows** and **0 of the 10,398 live names** on 2026-11-27. Their flags
+retrace **17.9% to 82.3%** against O'Neill's 15% ceiling — the journal's HTF
+entries are not tight flags by the canonical definition, they are something
+else.
+
+Loosening the retrace ceiling shows exactly how far off the definition is
+(flag window 25 days, prior advance ≥ 25%, volume ≥ 1.4× ADV50):
+
+| retrace ceiling | journal's 21 US rows | live names |
+|---|---|---|
+| **≤ 15% (canonical O'Neill)** | **0** | **0** |
+| ≤ 20% | 1 | 1 |
+| ≤ 25% | 1 | 2 |
+| ≤ 30% | 2 | 3 |
+
+A live branch on the canonical rule would publish an **empty book every day**,
+which is a defect, not a feature: an empty book is indistinguishable from a
+quiet tape, and the suite's own coverage assertion cannot tell the two apart.
+Publishing it as a branch would also invite the reader to believe the suite
+screens for it.
+
+So the definition is recorded here, with the measured mismatch, and it is
+**reviewable**: if the journal's own HTF cohort is ever re-specified, the
+thresholds above are where the change would go.
 
 > **The journal is winners only.** Every rate above describes what the screens
 > matched, not evidence that they have edge. The fleet's own

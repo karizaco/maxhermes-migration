@@ -155,19 +155,26 @@ row cannot demonstrate the floor, so it is out of the equity universe.
 > equivalent for the cap floor and is ~8× faster. It is also *safer*: filtering on the cap
 > before picking the latest row admits stale rows whose cap was once above the threshold.
 
-### 2. Run the 10 sub-screens in **two parallel batches**
+### 2. Run the 11 sub-screens in **two parallel batches**
 
-**Batch 1 (slow, run in parallel):** the ten shibui sweep branches —
+**Batch 1 (slow, run in parallel):** the eleven shibui sweep branches —
 Bonde 4% breakout, EP9M, Anticipation (coil), Bonde delayed entry point (DEP),
 Kullamägi RS leaders, Qullamägi EP ($50M+ tier), Qullamägi EP ($5M–$50M tier),
 Qullamägi 5-day gainers (parabolic short), Qullamägi 5-day losers (parabolic long),
-and peoplewish ADR+velocity.
+peoplewish ADR+velocity, and peoplewish shoryuken (impulse + tight red day).
 
 > **The two Qullamägi EP branches are ONE stylist.** `D_qullamaggie_ep` and
 > `D_qullamaggie_ep_smallmid` split the same gap-up screen by 20-day dollar
 > volume, so the sub-$50M names are published instead of being deleted by a
 > floor. They fold into the same `qullamaggie` bucket: a name in both tiers is
 > a tiering fact about one name, not two independent opinions.
+
+> **The shoryuken branch is ALSO one stylist.** `V_peoplewish_shoryuken` is
+> peoplewish's own setup — every shoryuken row in the trading journal is
+> attributed to `peoplewish 'shoryuken'` — so it folds into the same `peoplewish`
+> bucket as `G_peoplewish`. A name in both is one stylist's two screens, not two
+> independent opinions. The bucket count stays **five** and the Focus / Tier-A
+> thresholds do not move.
 
 > **Fetch each branch ON ITS OWN. No branch may carry a `LIMIT` of its own.**
 >

@@ -16,7 +16,7 @@ For Cloud: **rewrite prompt to (a) read skill from /workspace/ or remote URL, (b
 | 6 | Stock-screener pattern-study backlog | Finviz MCP + python helper. Note: Finviz needs Playwright (per repo memory). |
 | 7 | Stock-screener focus RVOL rerank 09:45 | TradingView MCP, batched single call. |
 | 8 | Stock-screener pre-market gapper 09:00 | TradingView MCP, batched. |
-| 9 | Stock-screener daily sweep 18:30 | Full sweep; 10 sub-screens + tier merge. |
+| 9 | Stock-screener daily sweep 18:30 | Full sweep; 11 sub-screens + tier merge. |
 | 10 | Stock-screener breadth snapshot 06:30 | Shibui SQL; TV screener for breadth. |
 | 12 | Cross-asset correlation snapshot | Single MCP call: financekit__correlation_matrix. |
 | 13 | Macro calendar — midweek refresh (Wed) | FRED MCP. |

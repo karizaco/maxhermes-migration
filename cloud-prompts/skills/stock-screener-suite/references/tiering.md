@@ -22,7 +22,7 @@ buckets, and the thresholds above are calibrated against them ("≥ 3 stylists (
 | `qullamaggie` | Kristjan Kullamägi | RS leaders, gap up (EP), gap up small/mid-cap tier, 5d gainers, 5d losers |
 | `jeff_sun` | Jeff Sun (CFTe) | CANSLIM **and** the volume-breakout proxy |
 | `hernandez` | Ariel Hernandez | theme → group leaders |
-| `peoplewish` | Alec Riffle | ADR + dollar volume + velocity |
+| `peoplewish` | Alec Riffle | ADR + dollar volume + velocity, **shoryuken** |
 
 **The volume-breakout screen counts as Jeff Sun, not as a sixth bucket.** It is his
 volume proxy (the skill's own origin map says so), and counting it separately would let
@@ -36,6 +36,15 @@ fold into the same `qullamaggie` bucket. The small/mid-cap tier exists so the na
 below the $50M floor are PUBLISHED instead of being deleted by a gate — but a name
 that lands in both tiers is a tiering fact about one name, not two independent
 opinions, so it counts once. The bucket count is still **five**.
+
+**And it covers the shoryuken screen.** `V_peoplewish_shoryuken` is peoplewish's
+OWN setup — every shoryuken row in the trading journal carries
+`archetype_source = "peoplewish 'shoryuken'"` — so it folds into the same
+`peoplewish` bucket as `G_peoplewish`. A name that hits both is one stylist's two
+screens, not two independent opinions, and it counts once. Without the folding, a
+name could reach Focus (≥ 2 stylists) on peoplewish alone. The bucket count is
+still **five**, and `FOCUS_THRESHOLD_STYLISTS` / `TIER_A_THRESHOLD_STYLISTS` in
+`scripts/screen.py` do not move.
 
 **Why 2 / 3 instead of the original 3 / 4:** the original thresholds counted
 `convergence_score` (UNIQUE ORIGIN LABELS), not UNIQUE STYLISTS. With 5

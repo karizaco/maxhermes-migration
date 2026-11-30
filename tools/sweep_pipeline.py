@@ -11,7 +11,7 @@ The 2026-11-10 fire took 46 minutes and the MEASURED reason was not the data:
 the network cost of the entire run was ~48 seconds (53 shibui calls at a measured
 0.45 s each, ~8 TradingView scans at 0.3-0.6 s, one Cboe VIX double-pull, one
 quote batch).  The other ~35 minutes was the AGENT re-improvising, every single
-fire, the same pipeline: the ten sweep branches, the CANSLIM growth half, the
+fire, the same pipeline: the eleven sweep branches, the CANSLIM growth half, the
 ADR% enrichment, the GICS mapping for the theme branch, the breadth read, the
 tiering input assembly, and the rendering of eleven artifacts — ~1,675 lines of
 throwaway Python that was DELETED with the sandbox when the fire ended.
@@ -173,12 +173,16 @@ import screen  # noqa: E402
 TV_SCAN_URL = engines.TV_SCAN_URL
 USER_AGENT = engines.USER_AGENT
 
-# The ten shibui sweep branches (the T+1 context book).
+# The eleven shibui sweep branches (the T+1 context book).
 #
 # `U_stockbee_dep` is the Delayed Entry Point screen and
 # `D_qullamaggie_ep_smallmid` is the small/mid-cap tier of the gap-up
 # screen. Both were added on 2026-11-30; see
 # docs/IMPROVEMENTS-cron09-2026-11-30-journal-coverage-and-two-wrong-branches.md.
+#
+# `V_peoplewish_shoryuken` is the shoryuken screen, added the same day. It
+# folds into the `peoplewish` stylist bucket — it is peoplewish's OWN setup —
+# so the bucket count stays FIVE and the Focus/Tier-A thresholds do not move.
 SWEEP_BRANCHES = [
     "A_stockbee_4pct",
     "B_stockbee_ep9m",
@@ -190,6 +194,7 @@ SWEEP_BRANCHES = [
     "E_qullamaggie_5d_gainers",
     "F_qullamaggie_5d_losers",
     "G_peoplewish",
+    "V_peoplewish_shoryuken",
 ]
 
 # The breadth universe — the cron day's settled close, large caps.
@@ -716,7 +721,7 @@ def has_inner_limit(sql: str) -> bool:
 
 
 def collect_branches(bridge: str, t1_date: str, workers: int) -> tuple[dict, dict]:
-    """The ten shibui sweep branches, fetched in PARALLEL and paged to
+    """The eleven shibui sweep branches, fetched in PARALLEL and paged to
     completion.
 
     Every branch is fetched as its own query, uncapped, and paged until the
@@ -1649,6 +1654,7 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
         "E_qullamaggie_5d_gainers": "Qullamägi — 5-day gainers, parabolic short (T+1)",
         "F_qullamaggie_5d_losers": "Qullamägi — 5-day losers, parabolic long (T+1)",
         "G_peoplewish": "peoplewish — ADR% + $vol + 14-day velocity (T+1)",
+        "V_peoplewish_shoryuken": "peoplewish — shoryuken: impulse + tight red day (T+1)",
         "H_hernandez_theme": "Hernandez — theme → group → leaders (T+1)",
     }
     for br in SWEEP_BRANCHES + [b_ for b_ in coverage if b_ not in SWEEP_BRANCHES]:
@@ -2138,7 +2144,7 @@ def cmd_run(args) -> int:
     tv_universe = fresh["rows"]
     tv_by = {r["symbol"]: r for r in tv_universe}
 
-    # 3. the ten shibui sweep branches, in parallel
+    # 3. the eleven shibui sweep branches, in parallel
     if args.branches_json:
         log(f"replay: using the saved branch rows {args.branches_json}")
         saved = _load_saved_branches(args.branches_json)
@@ -2160,7 +2166,7 @@ def cmd_run(args) -> int:
                 r["origin"] = b
                 r["_source"] = "mcp"
     else:
-        log("collecting the ten sweep branches (parallel) ...")
+        log("collecting the eleven sweep branches (parallel) ...")
         branch_rows, coverage = collect_branches(bridge, t1_date, workers)
     sweep_rows = [r for br in SWEEP_BRANCHES for r in branch_rows[br]]
 

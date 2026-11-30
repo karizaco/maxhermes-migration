@@ -799,61 +799,203 @@ AND adv_dollar_20d >= 50000000
 
 
 def emit_sweep_sql_peoplewish(date: str) -> str:
-    """peoplewish: ADR% > 5% + Dollar Volume > $50M, sort by velocity. Single shibui call.
+    """peoplewish: ADR% > 5% + Dollar Volume > $50M, plus the shoryuken
+    screen. Single shibui call, UNION ALL.
 
     The branch carries `rows_passing` (`COUNT(*) OVER ()` computed inside the
-    branch, before the cap applies) so the true passing count travels with
-    the rows. On 2026-11-03 **243** names passed this filter while the
-    published book held 200 — the shibui row ceiling, which the coverage
-    assertion must surface rather than hide. The outer `LIMIT 200` is
-    shibui's own ceiling and must stay; the branch itself is uncapped.
+    branch, before the cap applies) so the true passing count travels with the
+    rows. On 2026-11-03 **243** names passed this filter while the published
+    book held 200 — the shibui row ceiling, which the coverage assertion must
+    surface rather than hide. The outer `LIMIT 200` is shibui's own ceiling
+    and must stay; the branch itself is uncapped.
+
+    Two branches share the family's support CTEs, so the family's ORDER BY is
+    `origin, symbol` — the shape the Stockbee and Qullamägi family emitters
+    already use. The per-branch sort key (velocity for `G_peoplewish`, the
+    impulse size for `V_peoplewish_shoryuken`) is applied by the per-branch
+    emitter, which is the path a run actually takes.
     """
     support = _peoplewish_support_ctes(date)
-    branch = _peoplewish_branch_ctes(date)
+    branches = _peoplewish_branch_ctes(date)
+    union = "\nUNION ALL ".join(f"SELECT * FROM {name}" for name in branches)
+    cte_list = ",\n".join(branches.values())
     return f"""
--- peoplewish sweep for {date}: ADR + dollar volume + velocity
+-- peoplewish sweep for {date}: ADR + dollar volume + velocity, and shoryuken
 WITH {support},
-{branch}
-SELECT * FROM G_peoplewish
-ORDER BY velocity_14d DESC, symbol
+{cte_list}
+{union}
+ORDER BY origin, symbol
 LIMIT {SHIBUI_ROW_CAP}
 """.strip()
 
 
 def _peoplewish_support_ctes(date: str) -> str:
-    """mc + hist — the shared CTEs the peoplewish branch reads."""
+    """mc + hist + the shoryuken frame — the shared CTEs the peoplewish
+    branches read.
+
+    `hist` carries every window frame the family's TWO branches need:
+
+      * `G_peoplewish` needs the 14-session close (velocity) and the
+        20-session ADR / dollar-volume baselines;
+      * `V_peoplewish_shoryuken` needs the closes at E-1..E-6, the highs and
+        lows at E-1..E-4, and the 5/10/50-session means.
+
+    The window is 150 calendar days (~108 sessions). The widest offset the
+    family uses is `LAG(close, 14)`, and the linter's L005 headroom rule wants
+    1.1x that many sessions back — 108 clears it easily.
+
+    **`hist` carries NO market-cap filter, and that is deliberate.** The
+    market-cap floor is applied inside `G_peoplewish` (it joins `mc` itself),
+    exactly as it was before this branch existed, so that book's published
+    names do not move. `V_peoplewish_shoryuken` is a SMALL-CAP setup: it needs
+    the whole US universe, and the floor would delete the book — measured on
+    the 2026-11-27 session, the $300M floor leaves 6 of the 38 names the
+    screen passes, and two of the 38 have no valuation row at all. See
+    `references/filters.md` §V for the full measurement.
+    """
     return f"""
 mc AS (
   SELECT symbol, market_cap FROM shibui.valuation
   WHERE date = (SELECT MAX(date) FROM shibui.valuation WHERE date <= '{date}')
 ),
 hist AS (
-  SELECT q.symbol, q.date, q.close, q.volume,
+  SELECT q.symbol, q.date, q.open, q.high, q.low, q.close, q.volume,
      LAG(q.close, 14) OVER w AS close_14d_ago,
+     LAG(q.close, 1) OVER w AS close_1d_ago,
+     LAG(q.close, 2) OVER w AS close_2d_ago,
+     LAG(q.close, 3) OVER w AS close_3d_ago,
+     LAG(q.close, 4) OVER w AS close_4d_ago,
+     LAG(q.close, 5) OVER w AS close_5d_ago,
+     LAG(q.close, 6) OVER w AS close_6d_ago,
+     LAG(q.high, 1) OVER w AS high_1d_ago,
+     LAG(q.high, 2) OVER w AS high_2d_ago,
+     LAG(q.high, 3) OVER w AS high_3d_ago,
+     LAG(q.high, 4) OVER w AS high_4d_ago,
+     LAG(q.low, 1) OVER w AS low_1d_ago,
+     LAG(q.low, 2) OVER w AS low_2d_ago,
+     LAG(q.low, 3) OVER w AS low_3d_ago,
+     LAG(q.low, 4) OVER w AS low_4d_ago,
+     AVG(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 4 PRECEDING AND CURRENT ROW) AS sma5,
+     AVG(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS sma10,
+     AVG(q.close) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 49 PRECEDING AND CURRENT ROW) AS sma50,
      AVG((q.high - q.low) / NULLIF(q.close, 0)) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) * 100 AS adr_pct_20d,
      AVG(q.close * q.volume) OVER (PARTITION BY q.symbol ORDER BY q.date ROWS BETWEEN 19 PRECEDING AND CURRENT ROW) AS adv_dollar_20d
   FROM shibui.stock_quotes q
-  JOIN mc ON mc.symbol = q.symbol AND mc.market_cap > 300000000
-  WHERE q.date BETWEEN DATE '{date}' - INTERVAL '120 days' AND '{date}'
+  WHERE q.date BETWEEN DATE '{date}' - INTERVAL '150 days' AND '{date}'
 AND q.exchange IN ('NYSE','NASDAQ','AMEX')
   WINDOW w AS (PARTITION BY q.symbol ORDER BY q.date)
-)""".strip()
-
-
-def _peoplewish_branch_ctes(date: str) -> str:
-    """The peoplewish branch as a CTE, with `rows_passing` and no LIMIT."""
-    return f"""
-G_peoplewish AS (
-  SELECT 'G_peoplewish' AS origin, symbol, close,
-     adr_pct_20d,
-     adv_dollar_20d,
-     (close / NULLIF(close_14d_ago, 0) - 1) * 100 AS velocity_14d,
-     COUNT(*) OVER () AS rows_passing
+),
+shory_frame AS (
+  SELECT symbol, close, adr_pct_20d, adv_dollar_20d,
+     close_1d_ago, close_2d_ago, close_3d_ago, close_4d_ago, close_5d_ago, close_6d_ago,
+     high_1d_ago, high_2d_ago, high_3d_ago, high_4d_ago,
+     low_1d_ago, low_2d_ago, low_3d_ago, low_4d_ago,
+     sma5, sma10, sma50,
+     GREATEST(close_2d_ago / NULLIF(close_3d_ago, 0) - 1,
+              close_2d_ago / NULLIF(close_4d_ago, 0) - 1) AS imp_end_2,
+     GREATEST(close_3d_ago / NULLIF(close_4d_ago, 0) - 1,
+              close_3d_ago / NULLIF(close_5d_ago, 0) - 1) AS imp_end_3,
+     GREATEST(close_4d_ago / NULLIF(close_5d_ago, 0) - 1,
+              close_4d_ago / NULLIF(close_6d_ago, 0) - 1) AS imp_end_4
   FROM hist
   WHERE date = '{date}'
-  AND adr_pct_20d >= 5
-  AND adv_dollar_20d >= 50000000
+),
+shory_best AS (
+  SELECT symbol, close, adr_pct_20d, adv_dollar_20d,
+     close_1d_ago, close_2d_ago, close_3d_ago, close_4d_ago, close_5d_ago, close_6d_ago,
+     high_1d_ago, high_2d_ago, high_3d_ago, high_4d_ago,
+     low_1d_ago, low_2d_ago, low_3d_ago, low_4d_ago,
+     sma5, sma10, sma50,
+     GREATEST(imp_end_2, imp_end_3, imp_end_4) AS impulse_move,
+     CASE
+       WHEN imp_end_2 >= imp_end_3 AND imp_end_2 >= imp_end_4 THEN 2
+       WHEN imp_end_3 >= imp_end_4 THEN 3
+       ELSE 4
+     END AS impulse_end
+  FROM shory_frame
 )""".strip()
+
+
+def _peoplewish_branch_ctes(date: str) -> dict[str, str]:
+    """Branch name -> CTE text. No branch carries a LIMIT; every branch
+    carries `rows_passing` (the true count of rows passing its filter).
+
+    Every branch emits the SAME explicitly-named column set, in the same
+    order. A UNION ALL takes its output column names from the FIRST branch,
+    so a branch with ad-hoc names silently publishes one metric under another
+    metric's header. The family's metric slots are `velocity_14d` and
+    `impulse_move_pct`; a branch that does not use a slot publishes NULL in
+    it, the same way the Qullamägi family does with `m1` / `m2`.
+
+    `V_peoplewish_shoryuken` is the shoryuken screen, ported from the
+    journal's own journal rows (see `references/filters.md` §V). The legs,
+    in the order they appear in the predicate:
+
+      * the impulse — the best 1- or 2-session advance ending at E-2, E-3 or
+        E-4, at least +10%. `shory_best` picks the end offset with the
+        largest advance (ties go to the smallest offset, which is what the
+        calibration does);
+      * the big red day at E-1 — a down session of at least -2%;
+      * the tight day at E-1 — its range is STRICTLY smaller than the impulse
+        day's range;
+      * extended from the 10 at the end of the impulse — the impulse close is
+        at least +10% above the 10-session mean;
+      * holding a rising 5 or 10.
+
+    The rising-5 and rising-10 tests use the journal's own arithmetic, which
+    is NOT a plain trailing mean: the previous 5-session mean is
+    `(sma5 * 5 - close) / 4`, and the previous 10-session mean is
+    `(sma10 * 10 - close - close_1d_ago) / 9`. The second one subtracts two
+    closes and divides by nine, which is why it is written out longhand here
+    instead of being read off a window frame.
+    """
+    return {
+        "G_peoplewish": f"""
+G_peoplewish AS (
+  SELECT 'G_peoplewish' AS origin, h.symbol, h.close,
+     h.adr_pct_20d,
+     h.adv_dollar_20d,
+     (h.close / NULLIF(h.close_14d_ago, 0) - 1) * 100 AS velocity_14d,
+     NULL AS impulse_move_pct,
+     COUNT(*) OVER () AS rows_passing
+  FROM hist h
+  JOIN mc ON mc.symbol = h.symbol AND mc.market_cap > 300000000
+  WHERE h.date = '{date}'
+  AND h.adr_pct_20d >= 5
+  AND h.adv_dollar_20d >= 50000000
+)""".strip(),
+        "V_peoplewish_shoryuken": f"""
+V_peoplewish_shoryuken AS (
+  SELECT 'V_peoplewish_shoryuken' AS origin, symbol, close,
+     adr_pct_20d,
+     adv_dollar_20d,
+     NULL AS velocity_14d,
+     impulse_move * 100 AS impulse_move_pct,
+     COUNT(*) OVER () AS rows_passing
+  FROM shory_best
+  WHERE close_1d_ago IS NOT NULL AND close_2d_ago IS NOT NULL
+    AND close_3d_ago IS NOT NULL AND close_4d_ago IS NOT NULL
+    AND close_5d_ago IS NOT NULL AND close_6d_ago IS NOT NULL
+    AND sma5 IS NOT NULL AND sma5 <> 0
+    AND sma10 IS NOT NULL AND sma10 <> 0
+    AND impulse_move >= 0.10
+    AND close_1d_ago / NULLIF(close_2d_ago, 0) - 1 <= -0.02
+    AND (high_1d_ago - low_1d_ago) < CASE impulse_end
+         WHEN 2 THEN high_2d_ago - low_2d_ago
+         WHEN 3 THEN high_3d_ago - low_3d_ago
+         ELSE high_4d_ago - low_4d_ago
+       END
+    AND (CASE impulse_end
+         WHEN 2 THEN close_2d_ago
+         WHEN 3 THEN close_3d_ago
+         ELSE close_4d_ago
+       END) / NULLIF(sma10, 0) - 1 >= 0.10
+    AND (
+      (close_1d_ago > sma5 AND sma5 > (sma5 * 5 - close) / 4)
+      OR (close_1d_ago > sma10 AND sma10 > (sma10 * 10 - close - close_1d_ago) / 9)
+    )
+)""".strip(),
+    }
 
 def emit_sweep_sql(date: str) -> str:
     """Default sweep SQL (uses the Stockbee group)."""
@@ -1233,6 +1375,11 @@ SWEEP_BRANCH_ORDER = {
     "E_qullamaggie_5d_gainers": "m1 DESC, symbol",
     "F_qullamaggie_5d_losers": "m1 ASC, symbol",
     "G_peoplewish": "velocity_14d DESC, symbol",
+    # The shoryuken branch sorts by the SIZE of the impulse — the advance that
+    # preceded the tight red day — because that is what separates a good
+    # shoryuken from a marginal one. A 40% impulse into a tight red day is a
+    # different setup from a 10% one that merely cleared the threshold.
+    "V_peoplewish_shoryuken": "impulse_move_pct DESC, symbol",
 }
 
 # The shibui sweep branches, in tiering order.
@@ -1254,6 +1401,12 @@ SWEEP_BRANCH_GROUP = {
     "E_qullamaggie_5d_gainers": "qullamaggie",
     "F_qullamaggie_5d_losers": "qullamaggie",
     "G_peoplewish": "peoplewish",
+    # The shoryuken screen is the peoplewish stylist's OWN setup — the
+    # trading journal attributes every shoryuken row to
+    # `archetype_source = "peoplewish 'shoryuken'"` — so it belongs to the
+    # peoplewish group, the same way the volume-breakout screen belongs to
+    # jeff_sun.
+    "V_peoplewish_shoryuken": "peoplewish",
 }
 
 
@@ -1265,8 +1418,9 @@ def _branch_sql_parts(date: str, branch: str) -> tuple[str, str]:
     qullamaggie = _qullamaggie_branch_ctes(date)
     if branch in qullamaggie:
         return _qullamaggie_support_ctes(date), qullamaggie[branch]
-    if branch == "G_peoplewish":
-        return _peoplewish_support_ctes(date), _peoplewish_branch_ctes(date)
+    peoplewish = _peoplewish_branch_ctes(date)
+    if branch in peoplewish:
+        return _peoplewish_support_ctes(date), peoplewish[branch]
     raise KeyError(f"unknown sweep branch: {branch!r}")
 
 
@@ -1652,12 +1806,13 @@ class Candidate:
 #   qullamaggie Kristjan Kullamägi
 #   jeff_sun    Jeff Sun — his CANSLIM screen AND his volume-breakout proxy
 #   hernandez   Ariel Hernandez
-#   peoplewish  Alec Riffle
+#   peoplewish  Alec Riffle — the ADR/velocity book AND his shoryuken screen
 #
 # The volume-breakout screen is folded into `jeff_sun` rather than counted as
 # a sixth bucket: it is Jeff Sun's volume proxy, and counting it separately
 # would let one stylist's two screens masquerade as two independent opinions
-# (a name hitting both would score 2 stylist hits, not 1).
+# (a name hitting both would score 2 stylist hits, not 1). The same rule
+# covers the shoryuken screen, which is folded into `peoplewish`.
 _STYLIST_FROM_ORIGIN = {
     "A_stockbee_4pct": "stockbee",
     "B_stockbee_ep9m": "stockbee",
@@ -1676,6 +1831,14 @@ _STYLIST_FROM_ORIGIN = {
     "E_qullamaggie_5d_gainers": "qullamaggie",
     "F_qullamaggie_5d_losers": "qullamaggie",
     "G_peoplewish": "peoplewish",
+    # The shoryuken screen folds into the SAME peoplewish bucket, on purpose.
+    # It is peoplewish's OWN setup — the trading journal attributes every
+    # shoryuken row to `archetype_source = "peoplewish 'shoryuken'"` — so
+    # counting it separately would let one stylist's two screens masquerade
+    # as two independent opinions, and a name hitting both would score 2
+    # stylist hits instead of 1. That is the exact defect the volume-breakout
+    # folding was written to prevent.
+    "V_peoplewish_shoryuken": "peoplewish",
     "TV_volume_breakout": "jeff_sun",   # Jeff Sun's volume proxy
     "jeff_sun_canslim": "jeff_sun",
     "H_hernandez_theme": "hernandez",
