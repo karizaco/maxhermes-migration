@@ -1,0 +1,41 @@
+{
+  "measured_at": "2026-11-27",
+  "source_repo": "karizaco/maxhermes-migration",
+  "measured_at_revision": "cf5e784",
+  "landed_at_revision": "ac8400f",
+  "landed_on": "2026-12-01",
+  "note": "A verdict is only meaningful against a known set of branch definitions. This file records WHICH set produced the numbers in the published artifact, and whether those branches ship. The definitions measured against are byte-identical to the ones now on main.",
+  "branches": [
+    "A_stockbee_4pct",
+    "B_stockbee_ep9m",
+    "K_stockbee_anticipation",
+    "U_stockbee_dep",
+    "C_qullamaggie_rs",
+    "D_qullamaggie_ep",
+    "D_qullamaggie_ep_smallmid",
+    "E_qullamaggie_5d_gainers",
+    "F_qullamaggie_5d_losers",
+    "G_peoplewish",
+    "V_peoplewish_shoryuken"
+  ],
+  "on_main": [
+    "A_stockbee_4pct",
+    "B_stockbee_ep9m",
+    "K_stockbee_anticipation",
+    "U_stockbee_dep",
+    "C_qullamaggie_rs",
+    "D_qullamaggie_ep",
+    "D_qullamaggie_ep_smallmid",
+    "E_qullamaggie_5d_gainers",
+    "F_qullamaggie_5d_losers",
+    "G_peoplewish",
+    "V_peoplewish_shoryuken"
+  ],
+  "not_on_main": [],
+  "landing_history": {
+    "V_peoplewish_shoryuken": {
+      "landed_on": "2026-12-01",
+      "note": "The eleventh branch was on an UNLANDED branch when these verdicts were first published, so 14 rows (1 international, 13 US) matched a screen that did not ship: AIRS, ALTO, DFDV, DVLT, FAB, GEOS, KULR, MBX, ONCY, QBTS, SHLS, VNCE. While it was unlanded the published coverage read 70.2% US / 37.2% international WITH it, against 69.3% / 37.1% without it. It is on main now, and the measured definitions are byte-identical to the shipped ones."
+    }
+  }
+}
