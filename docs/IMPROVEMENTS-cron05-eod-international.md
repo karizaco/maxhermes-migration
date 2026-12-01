@@ -709,3 +709,70 @@ warnings** — the same 97 as the previous session and the one `cap-provenance` 
 preferred lines whose descriptions do not reduce to the issuer name (the carrier IS the same issuer
 by venue-qualified ticker root). The 2026-11-20 artifact passes the same gate with the same 97, so
 the run is at parity with the archive's own standard and the warnings are not a new regression.
+
+## 2026-11-30 — the issuer-country filter is the only way to pull Germany, and Yahoo's Nikkei/TAIEX bars close as NULL on the session day
+
+**Finding 1 — the per-country scanner must be filtered SERVER-SIDE on the issuer's `country`.**
+The `germany` scanner endpoint returns **37,286 rows** for `types=stock`, of which only 4,275 have
+`country == "Germany"`. Pulled unfiltered, the pull **truncates at 8,000 rows and the set-completeness
+assertion fails** (`unique symbols 8,000 != totalCount 37,286`) — the German file would have been
+silently one-fifth of the market, and the failure is invisible unless the set test is run. With
+`{"filter":[{"left":"country","operation":"equal","right":"Germany"}]}` the same endpoint returns
+**4,275 rows in ONE call** with `totalCount` intact. The filter is also the reason the universe
+matches the archive: the issuer-country row counts were 1,537 (au) / 3,892 (jp) / 2,347 (tw) / 4,265
+(ca) / 4,275 (eu-de) against the 2026-11-27 manifest's 1,541 / 3,889 / 2,347 / 4,274 / 4,282 — every
+difference is a listing change in three days, not a filter difference. **The plain
+`scanner.tradingview.com/germany/scan` pull is a trap that only the set test catches.**
+
+**Finding 2 — Yahoo publishes the Nikkei's and the TAIEX's session bar with a NULL close.**
+`^N225` and `^TWII` carry a **2026-11-30 bar whose `close` is `null` and whose volume is `0`**, with
+the actual close in `meta.regularMarketPrice` (60,070.75 and 41,119.55) and the bar's timestamp
+present. A daily-bar-only index pull therefore **publishes the PRIOR session's close for Japan and
+Taiwan and calls it today's** — 58,711.11 and 39,308.08, both of which the press had already
+reported as FRIDAY's closes, and both of which reconcile exactly with the prior session's archived
+CSV rows, so no downstream check catches them. `^OMXC20` has the same shape from the other side: a
+`range=10d` window returns a **single bar**, and the prior close has to come from
+`meta.chartPreviousClose` (1,651.2852, which matches the archive's 27 Nov value).
+**Rule: for an index, read `meta.regularMarketPrice` when the last daily bar's close is null, and
+cross-check the date on `meta.regularMarketTime`.** The market-session probe is unaffected — it reads
+the bar's timestamp, which is present.
+
+**Finding 3 — the breadth table and the index table disagreed by a full point and a half.**
+The Nikkei rose **2.32%** while the **median published Japanese name was 0.00%** (656 risers against
+669 decliners in the file; Tokyo's wider Prime market had 731 against 776). The same pattern ran
+through Taiwan (median +2.89% against a 4.61% index) and Canada (median +0.11% against +0.32%),
+while Europe was flat on flat medians (France 0.00% against a CAC 40 -0.07%, Germany -0.02% against
+a DAX -0.27%). **An index move and the typical name disagreed in every region today; publishing the
+index alone would have been a false picture of the tape.**
+
+**Finding 4 — a third-party price conflict the row could not carry.**
+`EURONEXT:ETL` (Eutelsat) closes at **EUR 1.7805, +12.05%** on a prior close of EUR 1.589 — which
+reconciles exactly with the archived 27 Nov row and sits at the day's high, while investing.com
+reported a **EUR 1.67 settle (-5.22% on the same prior base)** and the US line EUTLF printed
+**+12.64%**. No venue-official Euronext print was obtained, so the row kept the scanner close with
+an empty `price_conflict` cell (an unverified conflict is not a conflict) and the disagreement is
+disclosed in the caveats. The same session's Soitec, Teleperformance, Vusiongroup, Vienna Insurance,
+Aritzia, Celestica and BlackBerry closes all matched the press exactly, so the disagreement is
+name-specific and not a vendor-wide offset.
+
+**Finding 5 — TPEx names trade outside the +/-10% band as a STANDING feature, not a one-day artefact.**
+`TPEX:7909` printed **+22.22%** and `TPEX:7917` **+17.92%** today, and `TPEX:6696` +12.26% and
+`TPEX:6748` +11.57%. The archive shows the SAME names outside the band on most of the last nine
+sessions — `TPEX:7917` +41.67% on 24 November, `TPEX:6696` -22.90% on 20 November, `TPEX:7909`
++21.37% on 24 November — and Yahoo's 27 November closes agree with the scanner's prior basis to
+within about 1%. **A single TPEx print outside the band is NOT evidence of a contract adjustment**;
+the archive's own history is the test, and on that test these four are published as moves with the
+caveat that the +/-10% band does not bind on that board.
+
+**Finding 6 — the `## Below the gate` tickers must stay un-backticked.**
+`intl_assert.py` parses a summary row only when it carries a backticked `VENUE:SYMBOL` token, and it
+then requires that ticker to exist in that region's **CSV** — which a below-the-cap-floor name never
+does. The published convention (tickers in the below-gate tables printed **without** backticks, with
+a note saying why) is therefore load-bearing for the gate, not cosmetic: backticking those tickers
+turns a passing artifact into a failing one.
+
+**What the gate did this time.** The artifact passes `intl_assert.py` with **0 failures and 97
+warnings** — the same 97 `cap-provenance` heuristics on Canadian preferred lines as the previous
+sessions, and the same count the 2026-11-27 artifact produces. 4,258 names written across the 16
+per-region CSVs (against 4,221 on 27 November, +0.9%), 156 movers published with a sourced driver,
+33 in `## No catalyst`, 26 below-gate names, and no closed region.

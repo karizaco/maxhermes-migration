@@ -867,3 +867,83 @@ adjudicate the prior session's file the same way this one did — a sample again
 `api.nasdaq.com/api/quote/{SYM}/historical` — and publish the count, because until the prior file
 is repaired by a separate, deliberately-published repair, a consumer joining two files will
 compute a different change % on 19% of the rows.**
+
+---
+
+## 2026-11-30 — the max-rounds bound DOES reach a published field: the INDEX PROXIES' close comes from the bar, not from the venue
+
+The 2026-11-18 entry established that the `--max-rounds` bound is a SERIES bound and not a CLOSE
+bound: the published close is the venue's stamped auction print, and `venue_moved` was 0 across all
+12 rounds. That held on this session too — **the venue's settled print moved 0 times in 12 rounds**
+(`venue_moved=0`, `bar_moved=810`) — so no equity close was ever at risk.
+
+**But one published field is NOT the venue's: the index proxies.** `SPY`, `QQQ`, `IWM`, `DIA`, `RSP`
+and the 11 sector ETFs are not in the equity universe — they are pulled as their OWN symbol list,
+there is no Nasdaq `/info` print for them, and the report's `## Market read` index table reads their
+close straight out of the vendor's bar series. For those 16 names the bound IS a close bound, and
+this session caught it.
+
+Measured: the probe hit its 12-round bound at 17:01 ET with **173 names still moving** and **826
+symbols changed after pass 1**. A single later re-pull of the session bar (one `range=5d` chart per
+symbol, 4,914 symbols, 340 s) found the feed had settled, and **4,163 session bars had changed:
+1,076 CLOSES and 3,071 volumes — plus 16 session bars that had not arrived at all during the probe**
+(ARCL, BRKH, CAPN, DAAQ, FVAV, HVT-A, IOR, KPET, KRSP, LPBB, OSPR, RREV, SOCA, TDOG, WLYB, YSAG).
+
+The published index proxies were materially stale:
+
+| proxy | published on the bound | settled | delta |
+|---|---|---|---|
+| SPY | 731.67 | **732.92** | +0.17% |
+| IWM | 273.40 | **273.60** | +0.07% |
+| DIA | 507.12 | **507.43** | +0.06% |
+| RSP | 217.51 | **217.70** | +0.09% |
+| XLK | 161.755 | **161.85** | +0.06% |
+
+**The bridge's independent cross-read is what exposed it.** `market-recap get_quotes` (which checks
+itself against CNBC) returned SPY 732.92 +0.63% while the report's index table said 731.67 +0.46%.
+The two disagreed by 0.17% — **below the 0.6% threshold that would make the bridge win a field
+outright, so nothing would have flagged it.** The catch came from reading both, not from a rule.
+
+**What was done.** One repair pass: re-pull the session bar for every symbol, let the newer value
+win, then rebuild base -> derive -> report -> gate on the settled bars. The equities' published close
+did not change (it is the venue's stamp); what changed was the bar-derived fields — the proxies'
+closes, the thin tail's volume, and every derived column (`rel_volume`, the SMAs, the ATR, the
+52-week extremes). Rows whose bar moved were re-labelled to probe round 13, and four names whose bar
+arrived only in the repair pass (HVT-A, IOR, KPET, KRSP) were reclassified from `NO_BAR` to
+`UNCONFIRMED`. **The gate caught them**: "a row with a close is never NO_BAR" failed with 4 — which is
+exactly the assertion that made the repair visible instead of silent.
+
+**The generalisation for the next session.** After a probe that ends on its bound, re-pull the session
+bar ONCE before the build. A single `range=5d` pass over the universe costs ~340 s and it moved
+1,076 closes. **The proxy closes are the published field at risk; the equity closes are not.**
+
+**And the volume corollary.** The venue's consolidated volume corroborates the published bar volume
+at a **median ratio of 1.0000** over 4,751 names, so the published session volume is the settled
+volume. Today's tape was genuinely heavy: the median name traded **1.24x** its 2026-11-25 volume and
+69.1% of names exceeded it, which is why the median `rel_volume` reads **1.08** against 0.85 on
+2026-11-25 and 0.39 on the 2026-11-27 half-day. **A reader comparing today's `rel_volume` with the
+prior session's must know that the prior session was a 1:00 PM ET HALF DAY and it sits inside
+today's prior-30 denominator** — one short session in the denominator pushes today's `rel_volume` up.
+Note the direction: the builder's short-session caveat only fires when the median falls BELOW 85% of
+the prior session (the half-day case), so on a full session after a half-day it stays silent.
+
+**The sandbox is NOT wiped between fires.** `/workspace/work/` on this fire still held the
+2026-11-27 session's `base.csv`, `history.jsonl`, `settle_map.json` and `source_health.json`.
+**Every `work/` input was rebuilt from scratch** before stage 0 — the 2026-11-24 lesson — because a
+stale `source_health.json` is exactly what the report builder would otherwise have published.
+
+This session's measurements:
+
+| measurement | 2026-11-30 |
+|---|---|
+| universe pulled / written | 4,898 / 4,898 (+0 added, -4 removed by the vendor: BOW, DV, HCTI, VVOS) |
+| settled prints from the venue | 4,829/4,898 |
+| independent confirmation resolved | 4,762 |
+| rows CONFIRMED / UNCONFIRMED / NO_BAR | 3,363 / 1,500 / 35 |
+| probe rounds | 12 (max) + 1 repair pass |
+| symbols changed after pass 1 | 826 (bar 810 / venue 0) |
+| session bars changed by the repair pass | 4,163 (1,076 closes + 3,071 volumes) |
+| venue polls / rounds | 7/12 |
+| PRIOR_CLOSE_SUPERSEDED rows | 233 |
+| EX_DISTRIBUTION rows | 114 |
+| SPLIT_ADJUSTED rows | 26 |
