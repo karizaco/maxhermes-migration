@@ -87,8 +87,19 @@ run, bind, or have a watcher call — and it says so in its own header.
 The sync script **empties** these columns before anything is pushed:
 
 ```
-comment, setup_raw, co_traders, notes_raw, outcome_note, catalyst_text, theme
+comment, notes_raw, outcome_note, catalyst_text, theme
 ```
+
+Those are the columns that carry the owner's own **prose** — their words
+about a setup, their scratch column, their catalyst and their theme.
+
+Two columns that used to be on that list are **not** on it now: the raw
+setup label (`setup_raw`) and the co-trader's name (`co_traders`). The
+owner decided on 2026-12-01 that neither is sensitive, and the redaction was
+guarding nothing — those cells were already fetchable from the published
+repository's history by SHA, and the published archetype vocabulary names the
+same families. The published journal and this publisher now agree: the same
+columns go out, and the same ones stay behind.
 
 It also empties **every column whose header cell is empty**
 (`empty_unnamed_columns`, on by default). The journal's own file has two

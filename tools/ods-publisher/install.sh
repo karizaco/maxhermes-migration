@@ -38,8 +38,6 @@ if [ ! -f "$CONF" ]; then
   "token_env": "GITHUB_TOKEN",
   "private_columns": [
     "comment",
-    "setup_raw",
-    "co_traders",
     "notes_raw",
     "outcome_note",
     "catalyst_text",
