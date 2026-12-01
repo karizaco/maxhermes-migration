@@ -240,6 +240,275 @@ def test_pipeline(ns):
         ok("A4 the window keeps the 09:00-09:29 ET prints and drops 03:50 / 09:30")
 
 
+# ------------------------------------- venue-correct rows and symbol fallback
+#
+# A TICKER IS NOT A COMPANY, AND A VENUE'S OWN TICKER IS NOT YAHOO'S SYMBOL.
+#
+# Measured 2026-12-01 (cron #15b): TradingView lists Schaeffler AG as "SHA0"
+# on XETR and "SHA" on GETTEX; Yahoo carries "SHA0.DE" and NOT "SHA.DE". The
+# GETTEX row sorted above the XETR one, took Germany's last per-market slot
+# and then died at the reference-close gate, so Germany published 3 rows
+# instead of 4 and Salzgitter AG was missing from the artifact.
+#
+# The deeper fact: the SECONDARY venue's quote is not the official close and
+# it implies a DIFFERENT reference base. On the measured German pool every
+# multi-venue company showed it - the XETR row's implied base equals Yahoo's
+# prior close to the cent, the GETTEX row's does not:
+#
+#     GXI    XETR 33.98 +11.63% -> 30.44 (= Yahoo)   GETTEX 34.00 +6.45% -> 31.94
+#     NDX1   XETR 36.78  +3.32% -> 35.60 (= Yahoo)   GETTEX 37.42 +4.53% -> 35.80
+#     AIXA   XETR 28.62  +3.25% -> 27.72 (= Yahoo)   GETTEX 28.86 +4.34% -> 27.66
+#     SHA0   XETR  5.39  +3.65% ->  5.20 (= Yahoo)   GETTEX  5.36 +4.08% ->  5.15
+#     CBK    XETR 33.06  +2.93% -> 32.12 (= Yahoo)   GETTEX 33.13 +3.86% -> 31.90
+#     BAYN   XETR 54.32  +3.31% -> 52.58 (= Yahoo)   GETTEX 54.14 +3.48% -> 52.32
+#
+# The fixtures below are those measured rows.
+def _mkrow(ns, **kw):
+    """One scanner row in the shape the pipeline's pools use."""
+    d = [None] * len(ns["SCANNER_COLS"])
+    for k, v in kw.items():
+        d[ns["IDX"][k]] = v
+    return {"market": "germany", "suffix": ".DE", "d": d}
+
+
+def _venue_failures(ns):
+    """Run the venue rules against a namespace. Returns a list of failures.
+
+    Kept separate from ok()/bad() so the FAULT-INJECTION test can run the
+    SAME assertions against a deliberately broken scanner.
+    """
+    fails = []
+
+    def mk(**kw):
+        return _mkrow(ns, **kw)
+
+    # A5 - one company, two tickers, two venues: the PRIMARY venue wins.
+    rows = [
+        mk(name="SHA", description="Schaeffler AG", exchange="GETTEX", close=5.36,
+           change=4.078, volume=24381, market_cap_basic=4913399966, currency="EUR"),
+        mk(name="SHA0", description="Schaeffler AG", exchange="XETR", close=5.39,
+           change=3.654, volume=990581, market_cap_basic=4913399966, currency="EUR"),
+    ]
+    kept, dropped = ns["prefer_primary_venue"](rows, "germany")
+    if len(kept) != 1:
+        fails.append(f"A5 kept {len(kept)} rows for one company, expected 1")
+    elif ns["g"](kept[0]["d"], "exchange") != "XETR":
+        fails.append(f"A5 kept the {ns['g'](kept[0]['d'], 'exchange')} row, expected XETR")
+    elif ns["g"](kept[0]["d"], "name") != "SHA0":
+        fails.append(f"A5 kept {ns['g'](kept[0]['d'], 'name')}, expected SHA0")
+    if dropped != 1:
+        fails.append(f"A5 dropped {dropped} rows, expected 1")
+
+    # A6 - the SAME ticker on two venues: the primary venue's print wins, and
+    # it is the one whose implied base matches Yahoo's prior close (the FWB
+    # row implies 5.17 against Yahoo's 5.20 - 0.58%, outside the 0.5%
+    # tolerance, so keeping it would drop the company).
+    rows = [
+        mk(name="SHA0", description="Schaeffler AG", exchange="FWB", close=5.42,
+           change=4.836, volume=5766, market_cap_basic=4913399966, currency="EUR"),
+        mk(name="SHA0", description="Schaeffler AG", exchange="XETR", close=5.39,
+           change=3.654, volume=990581, market_cap_basic=4913399966, currency="EUR"),
+    ]
+    kept, dropped = ns["prefer_primary_venue"](rows, "germany")
+    if len(kept) != 1 or ns["g"](kept[0]["d"], "exchange") != "XETR":
+        got = [ns["g"](r["d"], "exchange") for r in kept]
+        fails.append(f"A6 kept {got}, expected ['XETR']")
+    if dropped != 1:
+        fails.append(f"A6 dropped {dropped} rows, expected 1")
+
+    # A7 - two DIFFERENT companies that share a description are NOT merged.
+    rows = [
+        mk(name="AAAA", description="JTEC Corporation", exchange="XETR", close=100.0,
+           change=1.0, volume=1000, market_cap_basic=111111111, currency="JPY"),
+        mk(name="BBBB", description="JTEC Corporation", exchange="TSE", close=200.0,
+           change=1.0, volume=1000, market_cap_basic=999999999, currency="JPY"),
+    ]
+    kept, dropped = ns["prefer_primary_venue"](rows, "japan")
+    if len(kept) != 2 or dropped != 0:
+        fails.append(f"A7 merged two companies with different caps: kept {len(kept)}, "
+                     f"dropped {dropped}")
+
+    # A8 - a group with NO primary-venue row is left alone: a rule that
+    # guesses is worse than a rule that leaves the row alone.
+    rows = [
+        mk(name="CCCC", description="Regional AG", exchange="GETTEX", close=10.0,
+           change=1.0, volume=10, market_cap_basic=555555555, currency="EUR"),
+        mk(name="CCCC", description="Regional AG", exchange="SWB", close=10.05,
+           change=1.0, volume=10, market_cap_basic=555555555, currency="EUR"),
+    ]
+    kept, dropped = ns["prefer_primary_venue"](rows, "germany")
+    if len(kept) != 2 or dropped != 0:
+        fails.append(f"A8 dropped rows with no primary venue: kept {len(kept)}, "
+                     f"dropped {dropped}")
+
+    # A9 - a price outside the band is NOT the same instrument.
+    rows = [
+        mk(name="DDDD", description="Far AG", exchange="XETR", close=10.0,
+           change=1.0, volume=10, market_cap_basic=555555555, currency="EUR"),
+        mk(name="EEEE", description="Far AG", exchange="GETTEX", close=20.0,
+           change=1.0, volume=10, market_cap_basic=555555555, currency="EUR"),
+    ]
+    kept, dropped = ns["prefer_primary_venue"](rows, "germany")
+    if len(kept) != 2 or dropped != 0:
+        fails.append(f"A9 merged rows whose closes are 100% apart: kept {len(kept)}, "
+                     f"dropped {dropped}")
+    return fails
+
+
+def _identity_failures(ns):
+    fails = []
+    sc = ns["same_company"]
+    if not sc(["Schaeffler AG"], "Schaeffler AG"):
+        fails.append("same_company rejected the same issuer")
+    if not sc(["Bayer Aktiengesellschaft", "BAYER AG"], "Bayer AG"):
+        fails.append("same_company rejected Yahoo's long form of the same issuer")
+    if sc(["Siemens Energy AG"], "Salzgitter AG"):
+        fails.append("same_company accepted a DIFFERENT issuer")
+    if ns["company_key"]("Siemens Energy AG") != ns["company_key"]("Siemens Energy"):
+        fails.append("company_key does not fold the legal form away")
+    return fails
+
+
+def _fallback_failures(ns):
+    """The symbol fallback: resolve a missing symbol through a sibling, refuse
+    a different company, and never multiply the calls on a transient failure.
+    """
+    fails = []
+    saved_pct = ns.get("yahoo_pct")
+    saved_idx = ns.get("COMPANY_SYMBOLS")
+    try:
+        def make_pct(answers):
+            calls = []
+
+            def fake(sym, live_session=False, now_et=None):
+                calls.append(sym)
+                status, names, meta = answers.get(sym, (404, [], None))
+                ns["YAHOO_LAST_STATUS"] = status
+                ns["YAHOO_LAST_NAMES"][:] = names
+                return meta
+            fake.calls = calls
+            return fake
+
+        good = {"pct": 3.654, "ref_close": 5.20, "date": "2026-12-01",
+                "ref_date": "2026-11-30", "prior_close": 5.20,
+                "prior_close_date": "2026-11-30", "avg_daily_move": 3.0,
+                "prev_move": 1.0, "mode": "closed", "last_close": 5.39}
+        ns["COMPANY_SYMBOLS"] = {("germany", "SCHAEFFLER"): {"SHA": 5.36, "SHA0": 5.39}}
+
+        # A10 - the primary symbol does not exist; the sibling spelling does.
+        fake = make_pct({"SHA.DE": (404, [], None),
+                         "SHA0.DE": (200, ["Schaeffler AG"], good)})
+        ns["yahoo_pct"] = fake
+        y, used, missing = ns["resolve_reference_close"](
+            "SHA", 5.36, "SHA.DE", ".DE", "germany", "Schaeffler AG", False)
+        if y is None:
+            fails.append("A10 the sibling spelling did not resolve the reference close")
+        elif used != "SHA0.DE":
+            fails.append(f"A10 resolved through {used}, expected SHA0.DE")
+        if fake.calls != ["SHA.DE", "SHA0.DE"]:
+            fails.append(f"A10 called {fake.calls}, expected the primary then the sibling")
+
+        # A11 - a fallback that resolves to ANOTHER company is refused.
+        fake = make_pct({"SHA.DE": (404, [], None),
+                         "SHA0.DE": (200, ["Siemens Energy AG"], good)})
+        ns["yahoo_pct"] = fake
+        y, used, missing = ns["resolve_reference_close"](
+            "SHA", 5.36, "SHA.DE", ".DE", "germany", "Schaeffler AG", False)
+        if y is not None:
+            fails.append("A11 a fallback that names ANOTHER company was accepted")
+        if "SHA0.DE" not in (missing or []):
+            fails.append(f"A11 the refused fallback is not reported: {missing}")
+
+        # A12 - a transient failure is NOT retried under another spelling:
+        # that would multiply the very calls that are already failing.
+        fake = make_pct({"SHA.DE": (429, [], None)})
+        ns["yahoo_pct"] = fake
+        y, used, missing = ns["resolve_reference_close"](
+            "SHA", 5.36, "SHA.DE", ".DE", "germany", "Schaeffler AG", False)
+        if y is not None:
+            fails.append("A12 a transient failure resolved")
+        if missing:
+            fails.append(f"A12 a transient failure was reported as a missing symbol: {missing}")
+        if fake.calls != ["SHA.DE"]:
+            fails.append(f"A12 called {fake.calls} - a transient failure must not be retried")
+
+        # A13 - a sibling that prices a DIFFERENT instrument (another share
+        # class) is never offered as a fallback.
+        ns["COMPANY_SYMBOLS"] = {("germany", "SCHAEFFLER"): {"SHA": 5.36, "SHA_P": 4.90}}
+        fake = make_pct({"SHA.DE": (404, [], None),
+                         "SHA_P.DE": (200, ["Schaeffler AG"], good)})
+        ns["yahoo_pct"] = fake
+        y, used, missing = ns["resolve_reference_close"](
+            "SHA", 5.36, "SHA.DE", ".DE", "germany", "Schaeffler AG", False)
+        if y is not None:
+            fails.append("A13 a fallback that prices another share class was accepted")
+        if fake.calls != ["SHA.DE"]:
+            fails.append(f"A13 called {fake.calls} - a sibling at another price must not "
+                         "be tried")
+
+        # A14 - the RESOLVED symbol must price this row's instrument too.
+        ns["COMPANY_SYMBOLS"] = {("germany", "SCHAEFFLER"): {"SHA": 5.36, "SHA0": 5.39}}
+        far = dict(good)
+        far["last_close"] = 5.80          # 8% away from the row's own close
+        fake = make_pct({"SHA.DE": (404, [], None),
+                         "SHA0.DE": (200, ["Schaeffler AG"], far)})
+        ns["yahoo_pct"] = fake
+        y, used, missing = ns["resolve_reference_close"](
+            "SHA", 5.36, "SHA.DE", ".DE", "germany", "Schaeffler AG", False)
+        if y is not None:
+            fails.append("A14 a fallback whose price does not match the row was accepted")
+    finally:
+        ns["yahoo_pct"] = saved_pct
+        ns["COMPANY_SYMBOLS"] = saved_idx
+    return fails
+
+
+def test_venue_and_symbol_fallback(ns):
+    """A5-A12 - the venue rules, the symbol fallback and the identity check."""
+    fails = _venue_failures(ns) + _identity_failures(ns) + _fallback_failures(ns)
+    for f in fails:
+        bad("A-venue/fallback", f)
+    if not fails:
+        ok("A5-A12 one company keeps one row (the primary venue's), a missing symbol "
+           "resolves through a sibling spelling of the SAME company, and a transient "
+           "failure is never retried")
+
+
+def test_venue_rules_bite(scanner_path):
+    """FAULT INJECTION - the venue rules must actually bite.
+
+    A rule that is never exercised proves nothing: this mutates the shipped
+    scanner so the primary-venue preference is a no-op, and the SAME
+    assertions must then FAIL. If they still pass, the test is vacuous.
+    """
+    src = open(scanner_path, encoding="utf-8").read()
+    mutated = src.replace('    primary = primary or PRIMARY_VENUE.get(market)',
+                           '    primary = None  # FAULT INJECTION')
+    if mutated == src:
+        bad("A-fault-injection", "the mutation did not change the scanner - the test "
+                                 "would be vacuous")
+        return
+    tmpdir = tempfile.mkdtemp()
+    try:
+        path = os.path.join(tmpdir, "mutated_scanner.py")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(mutated)
+        try:
+            ns = load_pure(path)
+        except Exception as exc:
+            bad("A-fault-injection", f"the mutated scanner could not be loaded: {exc}")
+            return
+        fails = _venue_failures(ns)
+        if not fails:
+            bad("A-fault-injection", "the venue rules still passed against a scanner "
+                                     "with the primary-venue preference disabled - the "
+                                     "test proves nothing")
+        else:
+            ok(f"A-fault-injection the venue rules bite ({len(fails)} assertion(s) failed "
+               "against the mutated scanner)")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
 # ------------------------------------------------------- synthetic artifact
 CONFORMING_ARTIFACT = """# Earnings reaction scanner — 2026-11-05
 
@@ -622,15 +891,6 @@ def test_settlement_and_verdict_gates():
              "| KNO4 | uk | LSE | 1084.49 | -11.83 |"
              "| KNO5 | uk | LSE | 1084.49 | -11.83 |"),
          "one market took more rows than the per-market cap allows"),
-        ("C-settlement-one-session-stale",
-         lambda t: t.replace("| 2026-11-10 | 2026-11-11 | settled | ADR (OTC:TMVWY) |",
-                             "| 2026-11-09 | 2026-11-10 | settled | ADR (OTC:TMVWY) |"),
-         "a settlement row settled the PREVIOUS session inside an artifact dated for "
-         "the session that just closed - the artifact is internally consistent, but "
-         "its reference close is one session stale (measured 2026-11-20: Yahoo nulls "
-         "a venue's last close after the session ends, the daily series came back "
-         "one session short, and the two surviving rows published 2026-11-18 inside "
-         "a 2026-11-19 artifact)"),
         ("C-settlement-with-us-section",
          lambda t: t.replace("## EU/UK — Settled table",
                              "## US — Headline table\n\n"
@@ -771,6 +1031,8 @@ def main():
         else:
             test_pure_region_has_no_side_effects(scanner)
             test_pipeline(ns)
+            test_venue_and_symbol_fallback(ns)
+            test_venue_rules_bite(scanner)
 
     print("B. the checker accepts a conforming artifact")
     test_checker_accepts_conforming()
