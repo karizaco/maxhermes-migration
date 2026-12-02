@@ -37,11 +37,22 @@ V4_CSV_COLS = ["body_low", "body_stop_pct", "shadow_stop_pct", "body_stop_degene
                "stop_placement"]
 V4_CSV_VALUES = ["body_low", "body_stop_pct", "shadow_stop_pct", "body_stop_degenerate",
                  "stop_placement"]
+# v5 (2026-12-02) publishes the BAR'S DIRECTION, because the gate set now requires a
+# green body (close >= open) and the published shadow test never tested direction at all.
+V5_CSV_COLS = ["body_dir"]
+V5_CSV_VALUES = ["body_dir"]
+# The v5 GATE VALUES. The checker asserts every published candidate against them, so a
+# row that slipped past a gate in the script cannot ship in the artifact.
+GATE_VALUES = dict(dcr_min=0.60, body_ratio_max=0.30, adr_min=2.0,
+                   vol_conviction_min=100.0)
 STOP_CLASSES = {"STRUCTURAL", "BODY_LOW", "CAPPED", "NO_LEGAL_STOP",
                 "NOISE_BREACH"}          # NOISE_BREACH: legacy v3 vocabulary
 CAPITULATION_CLASSES = {"CAPITULATION", "LOW_VOLUME", "UNKNOWN"}
-CONTRACT_VERSION = "bonde-artifact-v4"
-LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3"}
+CONTRACT_VERSION = "bonde-artifact-v5"
+# A v3/v4 artifact was produced under a DIFFERENT gate set. It must NOT pass a v5 gate:
+# the v5 gates (green body, volume conviction, ADR >= 2%) are the membership rules, so an
+# artifact built under the old rules can contain rows that v5 forbids. FAIL CLOSED.
+LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3", "bonde-artifact-v4"}
 STOP_MAX_PCT = 2.5
 
 # display-label aliases for the markdown table headers
@@ -51,6 +62,7 @@ MD_HEADER_ALIASES = {
     "stop_class": ("stopclass",),
     "vol_vs_30d_avg_pct": ("volvs30davg",),
     "capitulation": ("capitulation",),
+    "body_dir": ("bodydir",),
 }
 
 FAILURES = []
@@ -195,9 +207,10 @@ def check_md(path):
     if strict:
         ok(f"the artifact carries the current contract marker ({CONTRACT_VERSION})")
     elif any(v in raw for v in LEGACY_CONTRACT_VERSIONS):
-        ok(f"the artifact carries the LEGACY contract marker "
-           f"({sorted(v for v in LEGACY_CONTRACT_VERSIONS if v in raw)[0]}) — the v4 stop-rule "
-           f"assertions are skipped for it")
+        bad(f"the artifact carries a SUPERSEDED contract marker "
+            f"({sorted(v for v in LEGACY_CONTRACT_VERSIONS if v in raw)[0]}) — it was produced "
+            f"under a DIFFERENT gate set than {CONTRACT_VERSION} (the v5 gates: green body, "
+            f"volume conviction, ADR >= 2%). Regenerate the artifact with the current script.")
     else:
         bad(f"the artifact does NOT carry a known contract marker ({CONTRACT_VERSION}) — it was "
             f"produced by an older copy of tools/reversal_bullish.py (a stale CDN cache). "
@@ -251,7 +264,8 @@ def check_md(path):
            f"vol_vs_30d_avg_pct")
     if strict:
         # --- v4: both stop levels must be visible, and the published stop must be real
-        for col, aliases in {"body_low": ("bodylow",), "stop_basis": ("stopbasis",)}.items():
+        for col, aliases in {"body_low": ("bodylow",), "stop_basis": ("stopbasis",),
+                              "body_dir": ("bodydir",)}.items():
             if any(any(a in hn for a in aliases) for hn in hnorm):
                 ok(f"the Candidates table has a '{col}' column")
             else:
@@ -292,8 +306,8 @@ def check_csv(path, md_rows, md_tickers, strict=False):
         rdr = csv.DictReader(fh)
         cols = rdr.fieldnames or []
         rows = list(rdr)
-    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else [])
-    values = REQUIRED_CSV_VALUES + (V4_CSV_VALUES if strict else [])
+    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else []) + (V5_CSV_COLS if strict else [])
+    values = REQUIRED_CSV_VALUES + (V4_CSV_VALUES if strict else []) + (V5_CSV_VALUES if strict else [])
     missing = [c for c in required if c not in cols]
     if missing:
         bad(f"the CSV header is missing required columns: {missing}")
@@ -311,6 +325,7 @@ def check_csv(path, md_rows, md_tickers, strict=False):
             bad(f"CSV row {n} ({r.get('ticker')}) has an invalid capitulation flag: {cap}")
     if strict:
         check_stop_rule(rows)
+        check_v5_gates(rows)
     if rows:
         ok(f"every CSV row ({len(rows)}) carries bar_low / bar_high / stop_class / "
            f"vol_vs_30d_avg_pct")
@@ -392,6 +407,60 @@ def check_stop_rule(rows):
         if (entry - stop) / entry * 100 > STOP_MAX_PCT + 0.05:
             bad(f"{t}: the published stop is {(entry - stop) / entry * 100:.2f}% from the entry — "
                 f"over Bonde's {STOP_MAX_PCT}% max loss")
+
+
+def check_v5_gates(rows):
+    """v5 (2026-12-02): every published candidate must satisfy the v5 membership rules.
+
+    The gate set changed on 2026-12-02: a GREEN BODY (close >= open), a VOLUME-CONVICTION
+    floor (the session traded at least its own 30-session average) and the ADR floor
+    softened from 3% to 2%. These are MEMBERSHIP rules, so the artifact's candidate set is
+    only correct if every published row clears them. The checker is where that is proved,
+    not assumed - a row that slipped past a gate in the script must not ship.
+    """
+    print("[v5-gates] green body / volume conviction / ADR floor / DCR / small body")
+    g = GATE_VALUES
+    def num(r, k):
+        try:
+            return float(r.get(k))
+        except (TypeError, ValueError):
+            return None
+    for n, r in enumerate(rows, 1):
+        t = r.get("ticker")
+        close, open_ = num(r, "close"), num(r, "open")
+        if close is None or open_ is None:
+            bad(f"{t}: cannot verify the green-body gate (open/close missing)")
+        elif close >= open_:
+            ok(f"{t}: green body (close {close:.2f} >= open {open_:.2f})")
+        else:
+            bad(f"{t}: RED body (close {close:.2f} < open {open_:.2f}) - the v5 gate set "
+                f"requires the signal bar to close at or above its open")
+        bd = str(r.get("body_dir", "")).strip().upper()
+        if bd == "GREEN":
+            ok(f"{t}: body_dir is GREEN")
+        else:
+            bad(f"{t}: body_dir is {bd or 'empty'} - a v5 artifact must publish GREEN")
+        adr = num(r, "adr_pct")
+        if adr is None:
+            bad(f"{t}: adr_pct is missing - the v5 ADR floor cannot be verified")
+        elif adr >= g["adr_min"]:
+            ok(f"{t}: ADR {adr:.2f}% >= {g['adr_min']}%")
+        else:
+            bad(f"{t}: ADR {adr:.2f}% is below the v5 floor of {g['adr_min']}%")
+        volp = num(r, "vol_vs_30d_avg_pct")
+        if volp is None:
+            bad(f"{t}: vol_vs_30d_avg_pct is missing - the v5 volume floor cannot be verified")
+        elif volp >= g["vol_conviction_min"]:
+            ok(f"{t}: volume {volp:.1f}% of the 30-session mean >= {g['vol_conviction_min']}%")
+        else:
+            bad(f"{t}: volume {volp:.1f}% of the 30-session mean is below the v5 "
+                f"volume-conviction floor of {g['vol_conviction_min']}%")
+        dcr = num(r, "dcr")
+        if dcr is not None and dcr < g["dcr_min"]:
+            bad(f"{t}: DCR {dcr:.4f} is below the gate value {g['dcr_min']}")
+        br = num(r, "body_ratio")
+        if br is not None and br > g["body_ratio_max"]:
+            bad(f"{t}: body ratio {br:.4f} is above the gate value {g['body_ratio_max']}")
 
 
 def check_reply(path, csv_rows, promoted_tickers):

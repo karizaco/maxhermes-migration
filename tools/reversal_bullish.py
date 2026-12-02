@@ -98,7 +98,7 @@ TV_ENDPOINT = "https://scanner.tradingview.com/america/scan"
 # requires this marker, so a CDN-cached copy of an OLD script cannot produce an artifact in
 # the old shape (raw.githubusercontent has been measured serving a stale blob for >17
 # minutes after a push). The checker asserts the same string in the artifact footer.
-CONTRACT_VERSION = "bonde-artifact-v4"
+CONTRACT_VERSION = "bonde-artifact-v5"
 
 TV_COLS = ["name", "description", "close", "open", "high", "low", "change", "change_abs",
            "volume", "average_volume_10d_calc", "market_cap_basic", "exchange", "type", "sector"]
@@ -114,7 +114,14 @@ G = dict(
     hammer_mult=2.0,         # lower_shadow >= 2*upper_shadow   published prose
     washout_1d=-0.015,       # low/close_1d_ago - 1 <= -1.5%     published prose
     washout_decline=-0.03,   # close/close_3d_ago - 1 <= -3% (or 5d)  published prose
-    adr_min=0.03,            # 20-day average daily range >= 3%
+    adr_min=0.02,            # 20-day average daily range >= 2%  (SOFTENED 2026-12-02:
+                            # the >= 3% floor was the gate that cost the most. Over 53
+                            # sessions, traded on Bonde's own stop rule, the names that
+                            # FAILED it did better than the passers and were stopped out
+                            # far less often - see
+                            # docs/IMPROVEMENTS-2026-12-02-cron04-gate-set-volume-conviction.md)
+    green_body_required=True,  # the signal bar must close at or above its open
+    vol_conviction_min=1.0,  # session volume >= 1.0x the 30-session mean
     close_min=5.0,           # published (c >= 5); "prefer higher priced" is a RANKING pref
     trend_floor=0.92,        # close >= close_20d_ago * 0.92
     volume_min=290_000,      # published v >= 290000
@@ -505,6 +512,10 @@ def evaluate(row, hist):
     c["f3_shadow_gt_body"] = m["published_shadow_ok"]
     c["f3b_hammer"] = m["hammer_ok"]
     c["f3c_small_body"] = m["body_ratio"] <= G["body_ratio_max"]
+    # The published shadow test (o-l) > (c-o) is trivially TRUE for a red body, so the
+    # gate set never tested the bar's direction. A bar that closes below its open is a
+    # DOWN bar with a long lower shadow - not the reversal the screen was hunting.
+    c["f3d_green_body"] = (m["close"] >= m["open"]) if G["green_body_required"] else True
     wash1 = (m["low"] / h["close_1d_ago"] - 1.0) <= G["washout_1d"]
     wash2 = ((m["close"] / h["close_3d_ago"] - 1.0) <= G["washout_decline"] or
              (m["close"] / h["close_5d_ago"] - 1.0) <= G["washout_decline"])
@@ -513,6 +524,10 @@ def evaluate(row, hist):
     c["f7_price"] = m["close"] >= G["close_min"]
     c["f8_trend"] = m["close"] >= h["close_20d_ago"] * G["trend_floor"]
     c["f_volume"] = m["volume"] >= G["volume_min"]
+    # VOLUME CONVICTION (2026-12-02): the session must trade at least its own 30-session
+    # average volume. The published screen ranked names on candle geometry alone, and the
+    # measured edge was carried by the reversals that had volume behind them.
+    c["f_volume_conviction"] = m["volume"] >= G["vol_conviction_min"] * h["avg_vol_30d"]
     c["f_minv3"] = h["minv3"] >= G["minv3_min"]
     c["f_avgvol30"] = h["avg_vol_30d"] > G["avg_vol_30d_min"]
     passes = all(c.values())
@@ -694,7 +709,12 @@ def run_settled(date_str, bridge, out_dir, dry_run=False):
         x.update(vol)
         x["stop_pct"] = round((entry - prof["stop"]) / entry * 100.0, 2)
         x["tail_band"] = (3.0 <= x["m"]["tail_ratio"] <= 5.0)
-    results.sort(key=lambda x: (-x["m"]["dcr"], -x["h"]["adr"]))
+    # RANKING (2026-12-02): VOLUME CONVICTION first, then DCR. Ordered by DCR then ADR the
+    # routine ranked a name on candle geometry alone, and the measured edge was carried by
+    # the reversals with volume behind them (53-session backtest: +0.70% vs +0.18% at T+5).
+    results.sort(key=lambda x: (-(x["m"]["volume"] / x["h"]["avg_vol_30d"])
+                                if x["h"]["avg_vol_30d"] else 0.0,
+                                -x["m"]["dcr"]))
     if not dry_run:
         os.makedirs(out_dir, exist_ok=True)
         write_csv(os.path.join(out_dir, ARTIFACT_STEM + ".csv"), results, report)
@@ -835,6 +855,8 @@ def run(date_str, bridge, out_dir, dry_run=False):
             continue
         if not m["hammer_ok"] or m["body_ratio"] > G["body_ratio_max"]:
             continue
+        if G["green_body_required"] and m["close"] < m["open"]:
+            continue
         if m["close"] < G["close_min"]:
             continue
         if float(r.get("volume") or 0) < G["volume_min"]:
@@ -864,7 +886,12 @@ def run(date_str, bridge, out_dir, dry_run=False):
                             m=mm, h=hh, passes=ok))
     report["history_gate_survivors"] = sum(1 for x in results if x["passes"])
     results = [x for x in results if x["passes"]]
-    results.sort(key=lambda x: (-x["m"]["dcr"], -x["h"]["adr"]))
+    # RANKING (2026-12-02): VOLUME CONVICTION first, then DCR. Ordered by DCR then ADR the
+    # routine ranked a name on candle geometry alone, and the measured edge was carried by
+    # the reversals with volume behind them (53-session backtest: +0.70% vs +0.18% at T+5).
+    results.sort(key=lambda x: (-(x["m"]["volume"] / x["h"]["avg_vol_30d"])
+                                if x["h"]["avg_vol_30d"] else 0.0,
+                                -x["m"]["dcr"]))
     pub_srcs = {cand_src_map.get(x["ticker"], "unknown") for x in results}
     report["history_source"] = ("shibui" if pub_srcs == {"shibui"}
                                 else ("nasdaq" if pub_srcs == {"nasdaq"} else "mixed"))
@@ -905,13 +932,14 @@ CSV_COLS = ["ticker", "company", "exchange", "sector", "signal_session", "entry_
             "bar_low", "bar_high", "stop_vs_bar_low_pct", "bar_low_vs_entry_pct",
             "invalidation_level",
             "open", "high", "low", "close", "volume",
-            "dcr", "body_ratio", "lower_shadow", "upper_shadow", "tail_ratio", "tail_in_3to5",
+            "dcr", "body_ratio", "body_dir", "lower_shadow", "upper_shadow", "tail_ratio", "tail_in_3to5",
             "adr_pct", "drop_days", "chg_1d_pct", "chg_3d_pct", "chg_20d_pct", "low_5_prev",
             "market_cap", "avg_vol_30d", "vol_vs_30d_avg_pct", "capitulation", "day_tag",
             "gate_f1_5day_low", "gate_f2_dcr",
             "gate_f3_shadow_gt_body", "gate_f3b_hammer", "gate_f3c_small_body",
+            "gate_f3d_green_body",
             "gate_f5_decline_washout", "gate_f6_adr", "gate_f7_price", "gate_f8_trend",
-            "gate_volume", "gate_minv3", "gate_avgvol30", "_source"]
+            "gate_volume", "gate_f_volume_conviction", "gate_minv3", "gate_avgvol30", "_source"]
 
 
 def write_csv(path, results, report):
@@ -936,6 +964,7 @@ def write_csv(path, results, report):
                         x["invalidation_level"],
                         m["open"], m["high"], m["low"], m["close"], int(m["volume"]),
                         round(m["dcr"], 4), round(m["body_ratio"], 4),
+                        ("GREEN" if m["close"] >= m["open"] else "RED"),
                         round(m["lower_shadow"], 4), round(m["upper_shadow"], 4),
                         ("inf" if m["tail_ratio"] == float("inf") else round(m["tail_ratio"], 2)),
                         "yes" if x["tail_band"] else "no",
@@ -948,8 +977,10 @@ def write_csv(path, results, report):
                         x["capitulation"],
                         "Day 1 (signal is the current session)", c["f1_5day_low"], c["f2_dcr"],
                         c["f3_shadow_gt_body"], c["f3b_hammer"], c["f3c_small_body"],
+                        c["f3d_green_body"],
                         c["f5_decline_washout"], c["f6_adr"], c["f7_price"], c["f8_trend"],
-                        c["f_volume"], c["f_minv3"], c["f_avgvol30"], "mcp"])
+                        c["f_volume"], c["f_volume_conviction"],
+                        c["f_minv3"], c["f_avgvol30"], "mcp"])
 
 
 # ---------------------------------------------------------------- artifact contract
@@ -1018,9 +1049,9 @@ def _md_candidates_table(results):
     out = []
     A = out.append
     A("| Ticker | Company | Entry | Stop | Stop % | Stop class | Stop basis | Body low | "
-      "Bar low | Bar high | Stop vs bar low | DCR | Body | Lower shdw | Tail | ADR | "
+      "Bar low | Bar high | Stop vs bar low | DCR | Body | Body dir | Lower shdw | Tail | ADR | "
       "Drop days | 1-day chg | Vol vs 30d avg | Capitulation | Mkt cap |")
-    A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for x in results:
         m, h = x["m"], x["h"]
         tail = "inf" if m["tail_ratio"] == float("inf") else f"{m['tail_ratio']:.2f}x"
@@ -1036,6 +1067,7 @@ def _md_candidates_table(results):
           f"{x['stop_pct']:.2f}% | `{x['stop_class']}` | {basis} | {x['body_low']:.2f} | "
           f"{m['low']:.2f} | {m['high']:.2f} | "
           f"{svbl} | {m['dcr']:.3f} | {m['body_ratio']:.3f} | "
+          f"{'GREEN' if m['close'] >= m['open'] else 'RED'} | "
           f"{m['lower_shadow']:.2f} | {tail}{' ✓' if x['tail_band'] else ''} | "
           f"{h['adr']*100:.2f}% | {h['drop_days']} | "
           f"{(m['close']/h['close_1d_ago']-1)*100:+.2f}% | {vol} | "
@@ -1105,16 +1137,17 @@ def write_md(path, results, report, bridge):
         A("_No candidates._")
     else:
         A("| Ticker | 1. 5-day low | 2. DCR ≥ .60 | 3. shadow > body | 3b. hammer | "
-          "3c. body ≤ .30 | 5. decline + washout | 6. ADR ≥ 3% | 7. price ≥ $5 | 8. trend | "
-          "vol | minv3 | avolv30 |")
-        A("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+          "3c. body ≤ .30 | 3d. green body | 5. decline + washout | 6. ADR ≥ 2% | 7. price ≥ $5 | 8. trend | "
+          "vol | vol conv | minv3 | avolv30 |")
+        A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for x in results:
             c = x["m"]["checks"]
             A(f"| {x['ticker']} | " + " | ".join(
                 ("✓" if c[k] else "✗") for k in
                 ("f1_5day_low", "f2_dcr", "f3_shadow_gt_body", "f3b_hammer", "f3c_small_body",
+                 "f3d_green_body",
                  "f5_decline_washout", "f6_adr", "f7_price", "f8_trend", "f_volume",
-                 "f_minv3", "f_avgvol30")) + " |")
+                 "f_volume_conviction", "f_minv3", "f_avgvol30")) + " |")
     A("")
     A("## Filter funnel")
     A("")
@@ -1125,9 +1158,9 @@ def write_md(path, results, report, bridge):
          report.get("universe_rows", 0)),
         ("2", "DCR ≥ 0.60 (close in the top 40% of the day's range)",
          report.get("candle_gate_survivors", 0)),
-        ("3", "+ published shadow > body, hammer (lower ≥ 2× upper), body ≤ 0.30, volume ≥ 290k",
+        ("3", "+ published shadow > body, hammer (lower ≥ 2× upper), body ≤ 0.30, GREEN BODY (close ≥ open), volume ≥ 290k",
          report.get("candle_gate_survivors", 0)),
-        ("4", "+ 5-day low, decline+washout, ADR ≥ 3%, trend, minv3, avg vol 30d",
+        ("4", "+ 5-day low, decline+washout, ADR ≥ 2%, trend, minv3, avg vol 30d, VOLUME ≥ 100% of the 30-session mean",
          report.get("passing", 0)),
     ]:
         A(f"| {s} | {f} | {n} |")
@@ -1176,7 +1209,20 @@ def write_md(path, results, report, bridge):
       "`valuation` table, which stores stale rows per symbol and can admit a phantom name if the "
       "cap filter is applied before the latest-row pick.")
     A("- **\"Prefer higher priced stocks\" is a ranking preference, not a filter** — the published "
-      "gate is `c >= 5`; names are ordered by DCR then ADR.")
+      "gate is `c >= 5`; names are ordered by VOLUME CONVICTION (`vol_vs_30d_avg_pct`, "
+      "descending) then DCR, because the measured edge is carried by the reversals that "
+      "had volume behind them, not by candle geometry alone.")
+    A("- **The volume-conviction gate (2026-12-02): the session must trade at least its own "
+      "30-session average volume** (`vol_vs_30d_avg_pct` >= 100), and the candidates are "
+      "RANKED by that ratio. Over 53 sessions (2026-09-16 -> 2026-11-30), traded on Bonde's "
+      "own stop rule, this lifted the 5-day mean from +0.18% (95% CI [-0.24, +0.67] - "
+      "indistinguishable from zero) to +0.70% ([+0.02, +1.51]).")
+    A("- **A 15:55 read UNDERSTATES volume.** The closing auction adds roughly 10% of the "
+      "day's shares after the read (measured across 51 published rows: 90.9% of the "
+      "30-session mean live vs 100.3% settled; the worst gaps on heavy auction names - "
+      "MKSI 52% -> 101%, DLTR 47% -> 96%). The volume gate is judged on the LIVE volume, so "
+      "it is STRICTER than the settled test; a name sitting just under 100% live may well "
+      "have cleared it at the close.")
     A("- **`stop_class` is published on every row, not buried in prose.** `STRUCTURAL` = the "
       "published stop IS the signal bar's low, the level where the exhaustion thesis is "
       "structurally dead; `BODY_LOW` = the published stop is Bonde's default body low, which sits "

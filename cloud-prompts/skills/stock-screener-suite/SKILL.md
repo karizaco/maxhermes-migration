@@ -1260,12 +1260,14 @@ plus his Playbook and the BreakoutsHappen write-up of the same workflow:
 | 3 | **Lower shadow longer than the body** — published `(o-l) > (c-o)` | `(open - low) > (close - open)` |
 | 3b | **Hammer** — "a long, well-defined lower shadow and a small body" | `lower_shadow >= 2 * upper_shadow`, where `lower_shadow = LEAST(open,close) - low` and `upper_shadow = high - GREATEST(open,close)` |
 | 3c | **Small body** — "small body, narrow, pushed toward the top of the range" | `ABS(close - open) / (high - low) <= 0.30` |
+| 3d | **Green body** (2026-12-02, contract v5) — the signal bar must close at or above its open. The published shadow test `(o-l) > (c-o)` is trivially TRUE for a RED body, so the gate set never tested the bar's direction: a down bar with a long lower shadow is not the reversal this screen hunts | `close >= open` |
 | 4 | Small body (house rule; non-binding given 3c) | `ABS(close - open) / (high - low) <= 0.40` |
 | 5 | **Prior decline of 2–3 days, with a washout** — "the drop should last at least 2-3 days" / "there has to be some sort of a wash out" | `(low / close_1d_ago - 1) <= -0.015` **and** (`(close / close_3d_ago - 1) <= -0.03` **or** `(close / close_5d_ago - 1) <= -0.03`) |
-| 6 | **ADR ≥ 3%** — exclude slow movers (counter-example: SMFG at 1.33% ADR was rejected) | `AVG((high-low)/close, 20 rows) >= 0.03` |
+| 6 | **ADR ≥ 2%** — exclude slow movers (counter-example: SMFG at 1.33% ADR was rejected). The floor was **3% until 2026-12-02** and was SOFTENED to 2% after the measured audit: over 53 sessions, the names that FAILED the 3% floor did BETTER than the passers (T+5 +0.68% vs +0.18%) and were stopped out far less often (44.8% vs 61.3% on day 1) — the floor was costing more than it screened | `AVG((high-low)/close, 20 rows) >= 0.02` |
 | 7 | **Close ≥ $5** — published `c >= 5`. "Prefer higher priced stocks" is a **ranking** preference, not a filter | `close >= 5.0` |
 | 8 | **Long-term trend** — exhaustion at support, NOT long-term downtrend | `close >= close_20d_ago * 0.92` (20 sessions back, not 21) |
 | S | **Stop** — Bonde's rule (2026-11-12): the **low of the candle body** is the default; the signal bar's LOW is his sanctioned **alternative**, legal only when it is within 2.5% of the entry. A body low that sits ON the entry (≤ 0.10% below it) is degenerate → use the bar low; a bar low more than 2.5% away is NOT a legal stop → the body low stands. Stop goes in the NEXT MORNING | `CASE WHEN (entry - LEAST(open,close))/entry*100 <= 0.10 THEN (low IF (entry-low)/entry*100 <= 2.5 ELSE NO_LEGAL_STOP) ELSE LEAST(open,close) END` |
+| V | **Volume conviction** (2026-12-02, contract v5) — the session must trade at least its own 30-session average volume, and the candidates are **RANKED** by that ratio. Measured over 53 sessions (2026-09-16 → 2026-11-30), traded on Bonde's own stop rule, this lifted the 5-day mean from +0.18% (95% CI [-0.24, +0.67], indistinguishable from zero) to +0.70% ([+0.02, +1.51]) | `volume >= 1.0 * avg_vol_30d` |
 | U | **Universe** — NYSE/NASDAQ/AMEX, market_cap > $5B (proxy for institutional ownership ≥ 1,000 funds; shibui does not expose `institutional_holders_count`), avg_vol_30d > 1M | |
 
 > **The tail:body ratio is NOT a gate.** The old criterion 3 (`(LEAST(open,close) - low) >= 3 * ABS(close - open)`)
@@ -1274,6 +1276,40 @@ plus his Playbook and the BreakoutsHappen write-up of the same workflow:
 > `(o-l) > (c-o)`; the "3 to 5 times the body" line is his prose description of a hammer, and the hammer test
 > (3b) is the scale-free way to apply it. If a report quotes a tail:body ratio, quote it as a description,
 > never as a pass/fail.
+
+**WHAT CHANGED ON 2026-12-02 (contract v5) — three gate changes, each measured.**
+
+The gate set was audited over 53 sessions (2026-09-16 → 2026-11-30, 43,067 name-days) with
+the screen rebuilt from settled bars, entered at the settled close, and scored on Bonde's
+OWN stop rule (the stop goes in the next morning at the published level; a trade that
+closes up but was stopped on the way is a loss). Under the old gate set the 5-day mean was
++0.18% with a bootstrap 95% CI of [-0.24, +0.67] — **indistinguishable from zero** — and
+87.5% of trades were closed by the stop. Three changes came out of it:
+
+1. **ADR floor softened 3% → 2%.** The names that FAILED the 3% floor did better than the
+   passers (T+5 +0.68% vs +0.18%) and were stopped out far less often (44.8% vs 61.3% on
+   day 1). The floor was costing more than it screened.
+2. **VOLUME CONVICTION added, and the candidates are RANKED by it.** The session must trade
+   at least its own 30-session average volume, and the order is `vol_vs_30d_avg_pct`
+   descending, then DCR. Ranking by volume conviction instead of DCR-then-ADR took the
+   5-day mean from +0.18% to +0.70% (95% CI [+0.02, +1.51]); the volume floor was positive
+   in October and November SEPARATELY.
+3. **GREEN BODY required** (`close >= open`). The published shadow test `(o-l) > (c-o)` is
+   trivially true for a red bar, so the gate set never tested the bar's direction.
+
+**What did NOT change, and why.** The long-term-trend gate (criterion 8) is untouched:
+relaxing it admits names whose AVERAGE return looks better, but 75% of them are stopped
+out on day 1 (vs 61% for the passers), so it does not pay on its own. The tight body-low
+stop is untouched: scaling the degeneracy threshold to each stock's own volatility moves
+85 of 110 rows to a wider stop, cuts stop-outs (64.5% → 42.4%) and makes returns WORSE
+(T+5 +0.29% → -0.68%) — the tight stop is cutting losers early at a small price.
+
+**Known limitation of the live read.** The 15:55 bar carries only ~91% of the session's
+volume (measured across 51 published rows: 90.9% of the 30-session mean live vs 100.3%
+settled; the worst gaps on heavy auction names — MKSI 52% → 101%, DLTR 47% → 96%). The
+volume gate is therefore judged on the LIVE volume, which is STRICTER than the settled
+test the backtest used. A name that sits just under 100% live may well have cleared it at
+the close — say so when the artifact's closest name is near the line.
 
 **Universe** is the **single biggest filter** for Bonde's RB scan. Per Bonde:
 > "The universe we need is the set of stocks owned by at least 1,000 institutional funds."
@@ -1296,7 +1332,7 @@ shibui does not have `institutional_holders_count`. Two proxies:
 
 **Bonde's output discipline** (do NOT skip these):
 - "Select 1 to 3 ideas" — the screen returns the mechanical passers; the discretionary review narrows to 1-3. Do not pad with marginal setups.
-- "Prefer higher priced stocks" — a **ranking** preference, applied when ordering the final list. It is not a filter (the published price floor is $5).
+- "Prefer higher priced stocks" — a **ranking** preference, applied when ordering the final list. It is not a filter (the published price floor is $5). **The 2026-12-02 order is VOLUME CONVICTION (`vol_vs_30d_avg_pct`, descending) then DCR** — the routine used to rank on candle geometry alone (DCR then ADR), and the measured edge was carried by the reversals that had volume behind them.
 - "Run the Stockbee Reversal Bullish Scan between 3.30 to 3.55 PM" — cron at 15:55 ET is right at the end of Bonde's window.
 - "Enter between 3.58 to 4PM or using Market On Close order (MOC)" — the cron is a screener, not an executor; entry is the trader's job.
 - "Put stop of less than 2%" — Bonde places the stop at the **low of the candle body** next morning, sized so loss ≤ 2.5%. His own words sanction the alternative: *"If you prefer to place the stop at the low of the shadow instead, make sure that level does not exceed a 2.5% loss from your purchase price."* **The rule as implemented since 2026-11-12 (contract v4):** the **body low is the default** and is used whenever it is a real level (more than 0.10% below the entry); the **shadow (bar) low is the alternative** and is used only when the body low is degenerate — it sits on the entry, so a stop there is meaningless (0.07% wide on the 2026-10-26 CBRE bar, 0.00% on ADBE and TRI on 2026-11-10). A shadow low **more than 2.5% from the entry is not a legal stop at all**, so the body low stands and the row is flagged `NO_LEGAL_STOP` when the body low is degenerate too. The stop is placed **the next morning**, not at the entry: Bonde buys at 3.55–3.58 **without a stop**.
@@ -1467,12 +1503,12 @@ for U in \
   "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/tools/reversal_bullish.py" \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/reversal_bullish.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$S.tmp" "$U" 2>/dev/null
-  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v4' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v5' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v4' "$S"; then
+if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v5' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy of the script carrying the current artifact contract)"
   echo "no artifact; no push"
   exit 1
@@ -1543,7 +1579,7 @@ reference when the scan produces fewer than 5 names:
 - `screen.py finviz-url reversal_bullish` returns a URL with `ta_change_d, ta_sma50_pa, sh_avgvol_o1000k, cap_largeover` (today down + above SMA50 + liquid + large-cap). It does NOT encode Bonde's 5-day-low / tail-body / DCR filters.
 - Accept rows as-is with `_source=finviz_fallback`, write the artifact, and **skip chat alerts** (per the cron prompt's "no chat on Finviz fallback" rule). The user reviews the markdown manually.
 
-#### ARTIFACT FORMAT CONTRACT (v3 — load-bearing for cron #04)
+#### ARTIFACT FORMAT CONTRACT (v5 — load-bearing for cron #04)
 
 The 2026-11-03 screen was mechanically **correct** and the document was **wrong**: the
 stop-vs-bar-low conflict appeared only as a sentence under `Method & caveats`, the volume
@@ -1673,8 +1709,13 @@ columns beyond the existing ones:
 ```
 bar_low, bar_high, stop_vs_bar_low_pct, bar_low_vs_entry_pct, stop_class, stop_capped,
 vol_vs_30d_avg_pct, capitulation, invalidation_level,
-body_low, body_stop_pct, shadow_stop_pct, body_stop_degenerate, stop_placement
+body_low, body_stop_pct, shadow_stop_pct, body_stop_degenerate, stop_placement,
+body_dir
 ```
+
+`body_dir` is `GREEN` / `RED` — the signal bar's DIRECTION (contract v5, 2026-12-02). It is
+published because the v5 gate set requires a green body and because the published shadow
+test never tested direction: `(o-l) > (c-o)` is trivially true for a red bar.
 
 **Both stop levels travel with every row** (contract v4, 2026-11-12), because Bonde's default
 is the body low and the shadow low is his sanctioned alternative: `body_low` and
@@ -1704,13 +1745,13 @@ for U in \
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$C.tmp" "$U" 2>/dev/null
   fi
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'bonde-artifact-v4' "$C.tmp" 2>/dev/null; then
+     && grep -q 'bonde-artifact-v5' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'bonde-artifact-v4' "$C" 2>/dev/null; then
-  echo "check_bonde_artifact.py: UNAVAILABLE (no copy carrying bonde-artifact-v4) - do NOT publish an artifact that was not gated"
+if [ ! -s "$C" ] || ! grep -q 'bonde-artifact-v5' "$C" 2>/dev/null; then
+  echo "check_bonde_artifact.py: UNAVAILABLE (no copy carrying bonde-artifact-v5) - do NOT publish an artifact that was not gated"
   exit 1
 fi
 python3 "$C" \
@@ -1722,8 +1763,12 @@ It asserts the skeleton, the 3-bullet TL;DR, the verdict in the first 15 lines, 
 `Ideas promoted` count against the number of ✅ IDEA blocks, the required columns on every
 row of both files, that every promoted idea states its stop class and its invalidation
 test, that every non-promoted candidate is accounted for, that no marker survived, and that
-the artifact carries the current contract marker (`bonde-artifact-v4` — a missing marker
-means a stale copy of the script produced it; re-fetch and re-run). It exits 1 and prints
+the artifact carries the current contract marker (`bonde-artifact-v5` — a missing marker
+means a stale copy of the script produced it; re-fetch and re-run), that NO artifact built
+under a superseded marker (v3/v4) passes a v5 gate, and that **every published candidate
+row satisfies the v5 membership gates** — a green body (`close >= open`), ADR ≥ 2%,
+`vol_vs_30d_avg_pct` ≥ 100, DCR ≥ 0.60 and body ratio ≤ 0.30. Those are the rules that
+decide who is in the candidate set, so the checker is where that is proved, not assumed. It exits 1 and prints
 each failure. **If it fails, fix the artifact and run it again — do not report a clean run
 over a failing check.** Do not eyeball these things; the 2026-11-03 artifact looked fine
 and failed four of them.
@@ -1749,7 +1794,7 @@ Run at 08:30 ET weekdays only (the deployed `#08-pre-market-gapper` cron slot). 
 the **Focus list** of the most recent completed 18:30 ET sweep (cron #09) — at 08:30 ET today's
 sweep has not run yet, so you read the PRIOR session's `focus.md` / `focus.csv`.
 
-This section is the routine's **ARTIFACT FORMAT CONTRACT v4**. It is fetched at RUN time, so an
+This section is the routine's **ARTIFACT FORMAT CONTRACT v5**. It is fetched at RUN time, so an
 edit here lands on the next fire with no prompt edit and no byte-drift risk. The checker
 (`tools/check_premarket_artifact.py`) asserts everything below; a run that breaks the contract
 FAILS instead of shipping.

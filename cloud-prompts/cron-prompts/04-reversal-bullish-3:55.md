@@ -57,12 +57,12 @@ for U in \
   # for >17 minutes after a push, and a copy of the OLD script would publish the OLD stop
   # rule and the OLD artifact shape - the run would look clean and be wrong. The contents
   # API is authoritative and is NOT CDN-cached, so it is tried FIRST.
-  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v4' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v5' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v4' "$S"; then
+if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v5' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy carrying the current contract marker)"
   echo "no artifact; no push"
   exit 1
@@ -181,6 +181,24 @@ The gate values in the skill's §5 table are Bonde's **published** ones. Four of
    description, never as a pass/fail.
 4. **Price floor $5, not $15** — Bonde's published `c >= 5`. "Prefer higher priced stocks" is a
    **ranking** preference applied when ordering the final list, not a filter.
+
+**Three more gates changed on 2026-12-02 (contract v5) after a 53-session audit** (measured,
+traded on Bonde's own stop rule; the old gate set had a 5-day mean of +0.18% with a 95% CI
+of [-0.24, +0.67], i.e. indistinguishable from zero):
+
+5. **GREEN BODY** — the signal bar must close at or above its open (`close >= open`). The
+   published shadow test `(o-l) > (c-o)` is trivially TRUE for a red bar, so the gate set
+   never tested direction. The artifact publishes the bar's direction as `body_dir`.
+6. **VOLUME CONVICTION** — the session must trade at least its own 30-session average volume
+   (`vol_vs_30d_avg_pct` >= 100), and the candidates are **RANKED** by that ratio (descending),
+   then by DCR. Measured: 5-day mean +0.70% (95% CI [+0.02, +1.51]).
+7. **ADR floor softened 3% → 2%** — the names that failed the 3% floor did BETTER than the
+   passers (T+5 +0.68% vs +0.18%) and were stopped out far less often (44.8% vs 61.3%).
+
+The long-term-trend gate is UNCHANGED, and so is the tight body-low stop (scaling the stop
+to each stock's own volatility made returns worse). Full write-up:
+`docs/IMPROVEMENTS-cron04-reversal-bullish.md` and
+`docs/GATE-AUDIT-cron04-november-2026.md` in karizaco/maxhermes-migration.
 
 The **stop** is Bonde's own rule (corrected 2026-11-12, contract v4): the **low of the candle
 body** is the default and is used whenever it is a real level (more than 0.10% below the entry);
