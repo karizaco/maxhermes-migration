@@ -100,9 +100,9 @@ MIN_REAL_PRINT = 25       # a print of >= 25 shares is a market; 1-2 lots are qu
 # The capability marker moves with every shape change: the fetch ladder DEMANDS
 # it, so a cached OLD copy of this script can never win and then write the OLD
 # artifact shape (which the checker would fail for no visible reason).
-CONTRACT_VERSION = "premarket-artifact-v6"
-PULL_MARKER = "premarket-pull-v2"       # adaptive pulls, tape lag, driver class, market ladder
-RENDER_MARKER = "premarket-render-v2"   # the renderer that owns the contract files
+CONTRACT_VERSION = "premarket-artifact-v7"
+PULL_MARKER = "premarket-pull-v3"       # adaptive pulls, tape lag, driver class, market ladder, 30d ADV
+RENDER_MARKER = "premarket-render-v3"   # the renderer that owns the contract files
 GAP_TRIGGER_PCT = 4.0        # unchanged since the routine was written
 MIN_PM_VOLUME_SHARES = 50_000  # unchanged
 MIN_EXECUTED_SHARES = 25     # the print that carries the gap must have size behind it
@@ -485,7 +485,7 @@ def _fetch_market_ladder(min_gap: float = GAP_TRIGGER_PCT,
     """
     cols = ["name", "description", "close", "premarket_change", "premarket_volume",
             "premarket_high", "premarket_low", "earnings_release_date",
-            "market_cap_basic", "sector"]
+            "market_cap_basic", "sector", "average_volume_30d_calc"]
     out = []
     for op, right in (("egreater", min_gap), ("eless", -min_gap)):
         body = {
@@ -517,6 +517,13 @@ def _fetch_market_ladder(min_gap: float = GAP_TRIGGER_PCT,
                 "earnings_release_date": d[7] if len(d) > 7 else None,
                 "market_cap": _num(d[8]),
                 "sector": d[9] if len(d) > 9 else "",
+                # The 30-day average volume, from the SAME scan - so the ladder can
+                # publish the pre-market print as a share of the name's own normal
+                # size. TradingView's premarket_volume UNDERCOUNTS the consolidated
+                # tape (measured 2026-12-02: GTLB 285,932 on the scanner against
+                # 819,315 on the Nasdaq tape), so the absolute number flatters the
+                # print; %ADV is the comparable measure, and it costs no extra call.
+                "avg_volume_30d": _num(d[10]) if len(d) > 10 else None,
             })
     out.sort(key=lambda r: -(abs(r.get("gap_pct") or 0)))
     return out

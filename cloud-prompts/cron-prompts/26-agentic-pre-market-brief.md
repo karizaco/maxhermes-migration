@@ -235,13 +235,13 @@ for U in \
   fi
   # Accept ONLY a copy that carries the CONTRACT gate's capability marker.
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'premarket-brief-artifact-v2' "$C.tmp" 2>/dev/null; then
+     && grep -q 'premarket-brief-artifact-v3' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'premarket-brief-artifact-v2' "$C" 2>/dev/null; then
-  echo "check_premarket_brief.py: UNAVAILABLE (no copy carrying premarket-brief-artifact-v2) - do NOT publish an artifact that was not gated"
+if [ ! -s "$C" ] || ! grep -q 'premarket-brief-artifact-v3' "$C" 2>/dev/null; then
+  echo "check_premarket_brief.py: UNAVAILABLE (no copy carrying premarket-brief-artifact-v3) - do NOT publish an artifact that was not gated"
   exit 1
 fi
 python3 /workspace/tools/check_brief_consistency.py \
@@ -250,7 +250,7 @@ python3 /workspace/tools/check_premarket_brief.py \
   --md /workspace/daily-briefs/{date}-pre-market.md --csv /workspace/daily-briefs/{date}-pre-market.csv
 ```
 
-The brief carries `contract: premarket-brief-artifact-v2` in its front matter, opens with a
+The brief carries `contract: premarket-brief-artifact-v3` in its front matter, opens with a
 `## Bottom line` block of exactly three lines, publishes `prior close / pre-market last / gap % /
 PM range / key level / invalidation` for every name in the theme, gaps and losers tables, and
 carries a `## Yesterday's brief - what happened` section whose table has a `Thesis held?`

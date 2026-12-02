@@ -217,8 +217,8 @@ def test_end_to_end():
             "verdict": verdict, "flag_reason": "test", "flagged": verdict == "FLAGGED",
         }
     pull = {
-        "contract": "premarket-artifact-v6", "pull_marker": "premarket-pull-v2",
-        "render_marker": "premarket-render-v2", "pulls_per_symbol": 4,
+        "contract": "premarket-artifact-v7", "pull_marker": "premarket-pull-v3",
+        "render_marker": "premarket-render-v3", "pulls_per_symbol": 4,
         "gap_trigger": 4.0, "volume_floor": 50000, "min_executed_shares": 25,
         "tape_waves": [{"wave": 1, "at_et": "08:36:00 ET", "symbols": 3}],
         "proxies": {"SPY": {"premarket_change": -0.7, "close": 757.12}},
@@ -253,7 +253,7 @@ def test_end_to_end():
         bad("a contract file is missing")
         return
     text = md.read_text()
-    if "premarket-render-v2" in text and "premarket-pull-v2" in text:
+    if "premarket-render-v3" in text and "premarket-pull-v3" in text:
         ok("the artifact carries both capability markers")
     else:
         bad("the artifact does not carry the capability markers")
@@ -276,7 +276,7 @@ def test_end_to_end():
     else:
         bad("the contract checker REJECTED the rendered artifact:\n" + proc.stdout[-2000:])
     # a v5 artifact (an older one) must still be judged by the v5 clauses
-    old = text.replace("premarket-artifact-v6", "premarket-artifact-v5")
+    old = text.replace("premarket-artifact-v7", "premarket-artifact-v5")
     (tmp / "old.md").write_text(old)
     proc = subprocess.run([sys.executable, str(HERE / "check_premarket_artifact.py"),
                            "--md", str(tmp / "old.md"), "--csv", str(csvp),

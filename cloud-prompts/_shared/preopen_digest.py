@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PREOPEN_DIGEST_V2
+PREOPEN_DIGEST_V3
 PREOPEN_MOVER_COVERAGE_V1
 PREOPEN_EDGAR_V1
 PREOPEN_SIZE_SPLIT_V1
@@ -65,7 +65,7 @@ import re
 import urllib.request
 
 TOP_N = 15
-DIGEST_COLUMNS = ["Ticker", "%", "Conf", "Catalyst", "When it broke"]
+DIGEST_COLUMNS = ["Ticker", "%", "Gap:raise", "Conf", "Catalyst", "When it broke"]
 CONFIDENCES = ("high", "medium", "low", "unverified")
 NO_CATALYST = "_no catalyst captured_"
 
@@ -105,6 +105,40 @@ COVERAGE_CONTRACT = "preopen-coverage-v2"
 # both below the floor, which is exactly the point: those two checkpoints were
 # indistinguishable from a quiet news morning.
 MOVER_COVERAGE_FLOOR = 0.30
+
+
+def gap_raise_cell(row):
+    """The Gap:raise cell for a movers row, or "n/a".
+
+    The guidance delta is read from the tape's STRUCTURED field, which the
+    capture derives from the researched catalyst text under a deliberately
+    conservative rule (an explicit prior AND a new guided figure; a RANGE never
+    counts, because a range width is not a change). So a row whose catalyst
+    text names no guidance change reads n/a - the honest answer, not a zero.
+
+    It is a DESCRIPTOR: no row is dropped, de-ranked or excluded for a high
+    ratio. The reader is told what the move was relative to the news, and
+    decides.
+    """
+    d = _num(row.get("guidance_delta_pct"))
+    gap = _num(row.get("pct"))
+    if d is None or gap is None or d == 0:
+        return "n/a"
+    ratio = abs(gap) / abs(d)
+    cell = "%.1fx" % ratio
+    if ratio > 5.0:
+        cell += " RE-RATING"
+    return cell
+
+
+def _num(v):
+    """A float, or None. Never returns 0 for a missing value."""
+    if v is None:
+        return None
+    try:
+        return float(str(v).replace("%", "").replace(",", "").replace("$", "").strip())
+    except (TypeError, ValueError):
+        return None
 
 
 def fmt_pct(v):
@@ -447,7 +481,7 @@ def render(rows, date_str, slot, tape_name, scan_note):
                    + ", ".join(names_only))
     out.append("")
     out.append("| " + " | ".join(DIGEST_COLUMNS) + " |")
-    out.append("|---|---|---|---|---|")
+    out.append("|---|---|---|---|---|---|")
     if not top:
         out.append("| — | — | — | no records in this checkpoint's tape | — |")
     for r in top:
@@ -474,7 +508,7 @@ def render(rows, date_str, slot, tape_name, scan_note):
         # which is the truth; a clock would be a lie.
         broke = r.get("news_date") or r.get("trending_ts") or ""
         out.append(f"| {clean(r.get('ticker'), 12)} | {fmt_pct(r.get('pct'))} | "
-                   f"{clean(conf, 14)} | {clean(why)} | {fmt_ts(broke)} |")
+                   f"{gap_raise_cell(r)} | {clean(conf, 14)} | {clean(why)} | {fmt_ts(broke)} |")
     out.append("")
     out.append(f"_{len(top)} of {n} records, ranked by |%| descending. `conf` is the tape's own "
                f"confidence token: `unverified` means the catalyst could not be tied to a "

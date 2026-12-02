@@ -183,6 +183,40 @@ def verdict(open_pct, now_pct):
     return "held"
 
 
+def gap_given_back_pct(open_pct, now_pct):
+    """The CONTINUOUS fade measure: how much of the opening move is gone, in %.
+
+    The verdict above answers ONE question - "did half survive?" - and therefore
+    cannot tell "holding" from "fading slowly". Measured 2026-12-02: GTLB opened
+    +22.66% and was +14.33% at 09:50, i.e. 36.8% of the gap already gone, while
+    the verdict still read "held" - so the open board published it in Tier A and
+    it finished +4.16% (81.6% gone).
+
+    This is published BESIDE the verdict, never instead of it: a DESCRIPTOR, like
+    the print flags. It never changes a tier and never drops a row.
+
+    A REVERSED gap (the sign flipped) is 100% given back - the whole move plus its
+    opposite is gone. Returns None when either side is unknown.
+    """
+    if open_pct is None or now_pct is None or open_pct == 0:
+        return None
+    if open_pct * now_pct < 0:
+        return 100.0
+    if abs(now_pct) >= abs(open_pct):
+        return 0.0
+    return (abs(open_pct) - abs(now_pct)) / abs(open_pct) * 100.0
+
+
+def fading_in_progress(given_back_pct, notice_pct=25.0):
+    """True when a gap that still reads "held" is FADING IN PROGRESS.
+
+    Strictly over the band. It is a description, never a promotion.
+    """
+    if given_back_pct is None:
+        return False
+    return given_back_pct > notice_pct
+
+
 def load_feed(date_str):
     """Read + validate the catalyst feed. Never raises; absence is a state, not an error.
 
@@ -310,6 +344,11 @@ def build(symbols, date_str, want_feed=True):
             "at_1550_pct": path.get("15:50", {}).get("chg_pct"),
             "close_pct": path.get("16:00", {}).get("chg_pct"),
             "verdict": verdict(open_pct, now_pct),
+            # The CONTINUOUS fade measure beside the binary verdict (2026-12-02).
+            # A descriptor: it never changes a tier and never drops a row.
+            "gap_given_back_pct": gap_given_back_pct(open_pct, now_pct),
+            "gap_fading_in_progress": fading_in_progress(
+                gap_given_back_pct(open_pct, now_pct)),
             "premarket_verdict": verdict(premkt_pct, now_pct) if premkt_is_live else None,
             "rvol10": sc.get("rvol10"),
             "halted": sc.get("halted"),
@@ -397,6 +436,33 @@ def selftest():
         ok = ok and got == expect
         print(f"  {flag}  {sym:<6} {date}  verdict={got!r} (expected {expect!r})  "
               f"open={r.get('open_0930_pct')}% now={r.get('at_1550_pct')}%  # {note}")
+
+    # --- the CONTINUOUS fade measure (2026-12-02) ---
+    # The verdict above cannot tell "holding" from "fading slowly". This measure
+    # is published BESIDE it, never instead of it.
+    def check(label, got, want):
+        nonlocal ok
+        good = got == want
+        ok = ok and good
+        print(f"  {'PASS' if good else 'FAIL'}  {label:<62} got={got!r} want={want!r}")
+
+    check("give-back: GTLB at 09:50 had 36.8% of its gap gone",
+          round(gap_given_back_pct(22.66, 14.33), 1), 36.8)
+    check("give-back: GTLB at 10:24 had 81.6% gone",
+          round(gap_given_back_pct(22.66, 4.16), 1), 81.6)
+    check("give-back: an untouched gap has 0% gone",
+          gap_given_back_pct(22.66, 22.66), 0.0)
+    check("give-back: a gap that GREW has 0% gone",
+          gap_given_back_pct(22.66, 25.0), 0.0)
+    check("give-back: a reversed gap is 100% gone",
+          gap_given_back_pct(22.66, -1.0), 100.0)
+    check("give-back: an unknown open has no give-back",
+          gap_given_back_pct(None, 14.33), None)
+    check("36.8% given back is fading in progress",
+          fading_in_progress(gap_given_back_pct(22.66, 14.33)), True)
+    check("a gap that is intact is not fading in progress",
+          fading_in_progress(gap_given_back_pct(22.66, 22.0)), False)
+
     return 0 if ok else 1
 
 

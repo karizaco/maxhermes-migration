@@ -107,7 +107,7 @@ fetch_helper cloud-prompts/_shared/brief26_pull.py /workspace/brief26_pull.py br
   || echo "brief26_pull.py UNAVAILABLE - fall back to the pull spec below"
 fetch_helper tools/session_state.py /workspace/session_state.py session-state-v3 \
   || echo "session_state.py UNAVAILABLE - judge the session state from the data by hand"
-fetch_helper tools/premarket_refresh_build.py /workspace/premarket_refresh_build.py premarket-refresh-build-v7 \
+fetch_helper tools/premarket_refresh_build.py /workspace/premarket_refresh_build.py premarket-refresh-build-v8 \
   || echo "premarket_refresh_build.py UNAVAILABLE - the artifact then has to be hand-written"
 ```
 
@@ -186,11 +186,33 @@ fetch_helper tools/premarket_refresh_build.py /workspace/premarket_refresh_build
 
    ```json
    {"drivers": {"TTEK": {"class": "EARNINGS-RECONFIRM", "anchored": true,
-                         "note": "adjusted EPS $0.49 against $0.47 expected, net revenue $1.15bn"}},
+                         "note": "adjusted EPS $0.49 against $0.47 expected, net revenue $1.15bn",
+                         "guidance_prior": 1131, "guidance_new": 1157}},
     "setup": {"ticker": "TTEK"},
     "risk":  {"ticker": "NVDA", "clause": "the AI complex's de-rating is accelerating"},
     "watch": {"ticker": "KYTX", "clause": "the morning brief's own setup has collapsed"}}
    ```
+
+   **The Driver map may also carry the GUIDANCE CHANGE the name was gapped on**
+   (`guidance_prior` and `guidance_new` - the prior and the new guided
+   `midpoint in the metric`'s own units, e.g. revenue in $m; or `guidance_delta_pct` for the change
+   directly). The refresh publishes the **`Gap:raise`** column: the gap measured against the
+   size of that change.
+
+   - **Why it matters (measured 2026-12-02):** GTLB was promoted to the setup slot with a
+     +25.71% gap and an EARNINGS-RAISE+ANCHORED driver, and gave back **87% of the gap in the
+     first hour**. The refresh could see the gap and the driver - but not that the gap was
+     **11.7x** the size of the guidance change that caused it (+26.93% gap against a +2.30%
+     FY27 revenue raise). A gap many times the change in the fundamentals is a **RE-RATING**
+     of the story rather than a repricing of cash flows, and re-ratings are what fade.
+   - **It is a DESCRIPTOR, not a filter.** The name is **never** dropped, demoted, de-ranked or
+     excluded for a high ratio. The column tells the reader what the gap is relative to the
+     news, and the reader decides. The setup slot`s ladder is unchanged.
+   - Supply the midpoints when the release states them (the two numbers are then derived, not
+     asserted); supply the delta only when the release gives the change without both levels.
+     A name with no guidance change publishes `n/a` - not 0%, which would be a fabricated ratio.
+   - The arithmetic is shared: `gap_fundamentals.py` in `_shared/` owns the bands, so the
+     refresh and the other routines cannot drift.
 
    The builder enforces the vocabulary and the baseline: a class outside the fixed vocabulary
    is published as `NONE` and reported; a name the morning CSV marks `has_news = no` is `NONE`
@@ -722,13 +744,13 @@ for U in \
   # tried FIRST. (Marker v4 - the checker gained the table's-own-counts and the
   # thin-tape-cap clauses on 2026-11-20.)
   if [ -s "$S.tmp" ] && ! head -c 200 "$S.tmp" | grep -q '"message"' \
-     && grep -q 'premarket-refresh-v4' "$S.tmp" 2>/dev/null; then
+     && grep -q 'premarket-refresh-v5' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'premarket-refresh-v4' "$S" 2>/dev/null; then
-  echo "check_premarket_refresh.py: UNAVAILABLE (no copy carrying premarket-refresh-v4)"
+if [ ! -s "$S" ] || ! grep -q 'premarket-refresh-v5' "$S" 2>/dev/null; then
+  echo "check_premarket_refresh.py: UNAVAILABLE (no copy carrying premarket-refresh-v5)"
   echo "no artifact; no push"
   exit 1
 fi

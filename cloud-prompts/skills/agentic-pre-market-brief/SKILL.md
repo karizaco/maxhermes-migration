@@ -590,7 +590,7 @@ downstream routine can read it without parsing markdown (cron #19 and #15 alread
 ---
 date: <YYYY-MM-DD>
 cron: 26-agentic-pre-market-brief
-contract: premarket-brief-artifact-v2
+contract: premarket-brief-artifact-v3
 fire_time_et: <YYYY-MM-DD HH:MM>
 snapshot_et: <HH:MM>          # when the pre-market tape was pulled
 source: TradingView america scanner + MCP-bridge market-recap
@@ -696,13 +696,13 @@ for U in \
   fi
   # Accept ONLY a copy that carries the CONTRACT gate's capability marker.
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'premarket-brief-artifact-v2' "$C.tmp" 2>/dev/null; then
+     && grep -q 'premarket-brief-artifact-v3' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'premarket-brief-artifact-v2' "$C" 2>/dev/null; then
-  echo "check_premarket_brief.py: UNAVAILABLE (no copy carrying premarket-brief-artifact-v2) - do NOT publish an artifact that was not gated"
+if [ ! -s "$C" ] || ! grep -q 'premarket-brief-artifact-v3' "$C" 2>/dev/null; then
+  echo "check_premarket_brief.py: UNAVAILABLE (no copy carrying premarket-brief-artifact-v3) - do NOT publish an artifact that was not gated"
   exit 1
 fi
 python3 /workspace/tools/check_premarket_brief.py \
@@ -724,14 +724,23 @@ marker the run fails closed: no artifact is published.
 
 ---
 
-## ARTIFACT FORMAT CONTRACT v2 — `premarket-brief-artifact-v2`
+## ARTIFACT FORMAT CONTRACT v3 — `premarket-brief-artifact-v3`
+
+**Revision note (2026-12-02).** The brief gained two published descriptors: the CSV's
+**`guidance_delta_pct`** (the % change in the guided metric) and the **`Gap:raise`**
+column (the gap measured against that change) in the theme, gaps and losers tables. The
+marker moves **v2 -> v3** because the published SHAPE changed: a cached copy of the old
+checker checks fewer rules and would report the brief clean that it never checked. The v3
+clauses apply from v3 ONWARDS - a brief published under v2 is GRANDFATHERED against them.
+**Nothing is filtered**: the ratio is a DESCRIPTOR, and no name is dropped, de-ranked or
+excluded for it. C1-C6 are unchanged.
 
 **Revision note (2026-11-09).** The front matter gained one key, `screen_complete`, and the
 contract gained one clause, **C6** (`tools/check_premarket_brief.py`): the ±3% counts must be
 published together with whether the screen returned EVERY row. The marker stays `v2` because the
 deployed cron #26 prompt names it, and a marker change would need a prompt redeployment for one
 word — the addition is additive and does not alter the meaning of any existing clause. C1–C5 are
-unchanged.
+unchanged. (The marker stayed at v2 for that revision; it moves to v3 on 2026-12-02.)
 
 This section IS the contract. It is fetched at RUN time, so an edit here changes the next fire
 with no prompt edit and no prompt drift. `tools/check_premarket_brief.py` asserts every clause
@@ -823,6 +832,7 @@ carries these columns. A setup without a level is an opinion.
 | `Pre-market last` | the live pre-market print | scanner `premarket_close` |
 | `Gap %` | the pre-market move vs the prior close | scanner `premarket_change` |
 | `PM range` | the pre-market low–high — is the gap holding? | scanner `premarket_low` / `premarket_high` |
+| `Gap:raise` | the gap measured against the size of the GUIDANCE CHANGE that caused it | derived, see below |
 | `Key level` | the price that decides the setup | derived, see below |
 | `Invalidation` | the level or event that kills the thesis | derived, see below |
 
@@ -856,6 +866,25 @@ invalidation is always the downside level that says the long is wrong. That is t
 > `over`, `back to`) and must not be a placeholder. A vague cell ("if momentum fades") is a broken
 > cell, not a soft one.
 
+> **The `Gap:raise` column: how big is the gap next to the news?** A gap that clears the bar
+> is not automatically a setup, and the number that decides it is the gap measured against the
+> **size of the change in the fundamentals that caused it** - the guidance raise, in percent.
+>
+> Measured 2026-12-02: GTLB gapped **+27.08%** on a Q3 FY27 beat with FY27 revenue guidance
+> raised to $1,156-1,158M from $1,129-1,133M - a **+2.30%** raise, so the gap was **11.7x** the
+> change it was pricing, and it gave back **87% of the gap within the hour**. The gap looked
+> enormous; the raise did not.
+>
+> - **The delta is the `guidance_delta_pct` CSV column** (the % change in the guided metric;
+>   `n/a` when the name was not gapped on a guidance change). The ratio itself is DERIVED - never
+>   typed by hand, so the column and the table can never disagree.
+> - **It is a descriptor, not a filter.** A name is never dropped, de-ranked or excluded for a
+>   high ratio. The brief tells the reader what the gap is relative to the news, and the reader
+>   decides. A ratio above **5x** is published with a `RE-RATING` marker so the eye catches it.
+> - The arithmetic is shared with the other routines (`gap_fundamentals.py`), so the number
+>   cannot drift between them.
+>
+
 The pre-market range is published, not just the last price: a reader needs to know whether the gap
 is holding or already half-filled, and the last price alone cannot say.
 
@@ -864,7 +893,7 @@ is holding or already half-filled, and the last price alone cannot say.
 The companion CSV ships with exactly this header, in this order:
 
 ```
-ticker,name,premarket_last,premarket_high,premarket_low,prior_close,gap_pct,prior_session_change_pct,premarket_volume,avg_volume_30d,pct_of_adv,market_cap,sector,exchange,liquid_screen,quality_screen,has_news,key_level,invalidation,setup_theme,setup_published
+ticker,name,premarket_last,premarket_high,premarket_low,prior_close,gap_pct,prior_session_change_pct,premarket_volume,avg_volume_30d,pct_of_adv,market_cap,sector,exchange,liquid_screen,quality_screen,has_news,key_level,invalidation,setup_theme,setup_published,guidance_delta_pct
 ```
 
 - **No column name may contain a date.** The 2026-11-03 CSV shipped `nov_2_2026_close` and
@@ -894,7 +923,7 @@ before pushing**. The check is mechanical:
 ```bash
 python3 - <<'PY'
 import csv, sys
-want = "ticker,name,premarket_last,premarket_high,premarket_low,prior_close,gap_pct,prior_session_change_pct,premarket_volume,avg_volume_30d,pct_of_adv,market_cap,sector,exchange,liquid_screen,quality_screen,has_news,key_level,invalidation,setup_theme,setup_published".split(",")
+want = "ticker,name,premarket_last,premarket_high,premarket_low,prior_close,gap_pct,prior_session_change_pct,premarket_volume,avg_volume_30d,pct_of_adv,market_cap,sector,exchange,liquid_screen,quality_screen,has_news,key_level,invalidation,setup_theme,setup_published,guidance_delta_pct".split(",")
 with open("/workspace/daily-briefs/{date}-pre-market.csv", newline="", encoding="utf-8") as fh:
     got = csv.DictReader(fh).fieldnames or []
 missing = [c for c in want if c not in got]

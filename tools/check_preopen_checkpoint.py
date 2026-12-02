@@ -32,10 +32,10 @@ USAGE
       [--tape <tape.jsonl>] [--digest <board.md>] [--skipped <marker.md>] [--slot 0830]
 """
 
-# CHECKER_VERSION: 2026-11-30.1
+# CHECKER_VERSION: 2026-12-02.1
 #
 # THE VERSION MARKER. Every other run-time dependency in this fleet carries one -
-# CAPTURE_SCRIPT_VERSION (capture), PREOPEN_DIGEST_V2 / PREOPEN_EDGAR_DATE_V1
+# CAPTURE_SCRIPT_VERSION (capture), PREOPEN_DIGEST_V3 / PREOPEN_EDGAR_DATE_V1
 # (renderer), PUSH_ARTIFACT_VERSION (push helper), WINDOW_CHECK_V2 (window check) -
 # so a fetch ladder can demand it and a STALE COPY CANNOT WIN. The checker was the
 # ONE exception: the procedure referenced it three times and never fetched it, and it
@@ -56,7 +56,7 @@ USAGE
 # capture routes the small-cap segment to SEC EDGAR first, that the segment signal
 # rides the band pull it already makes, that the metered article leg is BOUNDED by
 # the provider's own stated budget, and that a provider failure keeps its REASON.
-CHECKER_VERSION = "2026-11-30.1"
+CHECKER_VERSION = "2026-12-02.1"
 
 import argparse
 import datetime
@@ -68,7 +68,7 @@ import sys
 # ---- the published constants -------------------------------------------------
 ALLOWED_SLOTS = ("0830", "0920", "0950")
 TOP_N = 15
-DIGEST_COLUMNS = ["Ticker", "%", "Conf", "Catalyst", "When it broke"]
+DIGEST_COLUMNS = ["Ticker", "%", "Gap:raise", "Conf", "Catalyst", "When it broke"]
 # The 10 keys cron #17 merges on — UNCHANGED since 2026-11-04.
 TAPE_KEYS = ["ts", "src", "ticker", "name", "pct", "price", "cat", "why", "ref", "conf"]
 # Provenance extras the capture script adds. They are additive: the consumer ignores
@@ -108,7 +108,7 @@ DATE_RULE_EFFECTIVE = "2026-11-17"
 # The capture script the procedure must demand. The version moves when the capture's
 # MEASURED OUTPUT changes, so a stale copy cannot win the fetch ladder and publish a
 # different number than the board.
-CAPTURE_VERSION = "2026-12-02.1"   # the SLOT + PRICE ANCHOR build
+CAPTURE_VERSION = "2026-12-02.2"   # the SLOT + PRICE ANCHOR + GUIDANCE DELTA build
 # ---------------------------------------------------------------------------
 # THE ANCHOR RULE (2026-11-26).
 # ---------------------------------------------------------------------------
@@ -296,8 +296,8 @@ def check_procedure(path):
     check(re.search(r"CAPTURE_SCRIPT_VERSION:\s*\d{4}-\d{2}-\d{2}", t) is not None,
           "the script fetch demands the CAPTURE_SCRIPT_VERSION marker")
 
-    check(re.search(r"PREOPEN_DIGEST_V2", t) is not None,
-          "the digest fetch demands the PREOPEN_DIGEST_V2 capability marker (the V2 "
+    check(re.search(r"PREOPEN_DIGEST_V3", t) is not None,
+          "the digest fetch demands the PREOPEN_DIGEST_V3 capability marker (the V3 "
           "renderer publishes the coverage line; a V1 copy would publish a board "
           "without one)")
     check(re.search(r"PREOPEN_MOVER_COVERAGE_V1", t) is not None,
@@ -803,7 +803,7 @@ def check_digest_script(path):
     if not t:
         bad(f"{path} is missing or empty")
         return
-    check("PREOPEN_DIGEST_V2" in t, "carries the PREOPEN_DIGEST_V2 marker")
+    check("PREOPEN_DIGEST_V3" in t, "carries the PREOPEN_DIGEST_V3 marker")
     check("PREOPEN_MOVER_COVERAGE_V1" in t,
           "carries the PREOPEN_MOVER_COVERAGE_V1 marker (this renderer's metric)")
     check("PREOPEN_EDGAR_V1" in t,
@@ -1307,6 +1307,17 @@ def check_digest(tape_path, digest_path, slot):
     check(header == DIGEST_COLUMNS,
           f"the table header is exactly {DIGEST_COLUMNS} (got {header})")
     body = tbl[1:] if tbl else []
+    # The column indices are resolved BY NAME. A hard-coded index silently
+    # checks the wrong cell the moment a column is added - and this board
+    # gained one (the Gap:raise descriptor). The name is what the contract
+    # means, and it survives the next column.
+    def _col(name):
+        return header.index(name) if name in header else None
+
+    CONF_I = _col("Conf")
+    WB_I = _col("When it broke")
+    check(CONF_I is not None and WB_I is not None,
+          f"the board's table carries the Conf and 'When it broke' columns (got {header})")
     check(len(body) <= TOP_N, f"the table lists at most {TOP_N} rows (got {len(body)})")
     check(len(body) == min(TOP_N, n), f"the table lists the top {min(TOP_N, n)} movers")
 
@@ -1328,14 +1339,16 @@ def check_digest(tape_path, digest_path, slot):
           f"the rows are ranked by |%| descending (read {pcts[:6]})")
 
     # every row carries a visible conf
-    confs = [r[2].replace("⚠", "").strip() for r in body if len(r) > 2]
+    confs = [r[CONF_I].replace("⚠", "").strip() for r in body
+             if CONF_I is not None and len(r) > CONF_I]
     check(all(c in CONFIDENCES for c in confs),
           f"every row carries a conf token from {CONFIDENCES}")
 
     # An unverified row must be OBVIOUS — the bare word "unverified" in a column of
     # other words is not obvious. The marker is what makes it stand out.
-    unv_cells = [r for r in body if len(r) > 2 and "unverified" in r[2]]
-    check(all("⚠" in r[2] for r in unv_cells),
+    unv_cells = [r for r in body
+                 if CONF_I is not None and len(r) > CONF_I and "unverified" in r[CONF_I]]
+    check(all("⚠" in r[CONF_I] for r in unv_cells),
           f"every unverified row is marked as such ({len(unv_cells)} in the table)")
 
     # a one-sided tape is a DEVIATION and the board has to say so
@@ -1392,7 +1405,7 @@ def check_digest(tape_path, digest_path, slot):
         nd = rec.get("news_date")
         want = (_fmt_et(nd, dates) if nd
                 else (_fmt_et(rec.get("trending_ts"), dates) if rec.get("trending_ts") else "\u2014"))
-        got = cells[4].strip()
+        got = cells[WB_I].strip() if WB_I is not None and len(cells) > WB_I else ""
         if got != want:
             wrong_time.append((tick, got, want))
         if rec.get("ts") and got == _fmt_et(rec.get("ts"), dates) and want != got:

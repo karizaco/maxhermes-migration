@@ -35,11 +35,12 @@ GAP_TRIGGER_PCT = 4.0
 MIN_PM_VOLUME_SHARES = 50_000
 MIN_EXECUTED_SHARES = 25
 
-CONTRACT_VERSION = "premarket-artifact-v6"
+CONTRACT_VERSION = "premarket-artifact-v7"
 
 # The v5 clauses (the universe/denominator session) apply from v5 ONWARDS; the
 # v6 clauses (the tape lag, the driver class, the prior session's change) apply
-# from v6. A version comparison is explicit so that bumping CONTRACT_VERSION
+# from v6; the v7 clauses (the ladder's PM %ADV and Gap:raise descriptors) apply
+# from v7. A version comparison is explicit so that bumping CONTRACT_VERSION
 # never silently DISABLES a clause an older artifact already satisfies.
 V5_COLS = ("universe_date", "ref_close_date", "universe_source")
 V6_COLS = ("tape_lag_min", "driver_class", "prior_session_change")
@@ -47,8 +48,16 @@ V6_COLS = ("tape_lag_min", "driver_class", "prior_session_change")
 DRIVER_CLASSES = {"CATALYST", "CRYPTO_BETA", "MARKET_BETA", "SECTOR_BETA",
                   "IDIOSYNCRATIC", "NO_MOVE"}
 
-PULL_MARKER = "premarket-pull-v2"
-RENDER_MARKER = "premarket-render-v2"
+# The CURRENT capability markers (2026-12-02). The pull publishes the name's own
+# 30-day average volume - the denominator of the ladder's PM %ADV - and the
+# renderer publishes the ladder's PM %ADV and Gap:raise columns, so BOTH engines
+# moved and a cached copy of either one writes the OLD shape.
+PULL_MARKER = "premarket-pull-v3"
+RENDER_MARKER = "premarket-render-v3"
+# The markers a v6 artifact (published before 2026-12-02) carries. It is
+# GRANDFATHERED: it is checked against the rules in force when it was written.
+LEGACY_PULL_MARKER = "premarket-pull-v2"
+LEGACY_RENDER_MARKER = "premarket-render-v2"
 
 
 def ver_at_least(ver, target):
@@ -265,17 +274,27 @@ def check_md(path):
             ok(f"the marker line publishes the scanned count ({scanned})")
         else:
             bad("the marker line has no parseable `scanned: N` count")
-        if ver_at_least(ver, "premarket-artifact-v6"):
-            if PULL_MARKER in (ml or ""):
-                ok(f"the marker line carries the pull capability marker ({PULL_MARKER})")
+        # The capability markers are VERSION-GATED. A v6 artifact carries the v2
+        # pull/render markers and is grandfathered against them; a v7 artifact must
+        # carry the v3 markers, because a cached OLD pull or render script writes
+        # the OLD shape (no PM %ADV, no Gap:raise).
+        if ver_at_least(ver, "premarket-artifact-v7"):
+            want_pull, want_render = PULL_MARKER, RENDER_MARKER
+        elif ver_at_least(ver, "premarket-artifact-v6"):
+            want_pull, want_render = LEGACY_PULL_MARKER, LEGACY_RENDER_MARKER
+        else:
+            want_pull = want_render = None
+        if want_pull:
+            if want_pull in (ml or ""):
+                ok(f"the marker line carries the pull capability marker ({want_pull})")
             else:
                 bad(f"the marker line does not carry the pull capability marker "
-                    f"({PULL_MARKER}) - a cached OLD pull script can write the OLD shape")
-            if RENDER_MARKER in (ml or ""):
-                ok(f"the marker line carries the renderer capability marker ({RENDER_MARKER})")
+                    f"({want_pull}) - a cached OLD pull script can write the OLD shape")
+            if want_render in (ml or ""):
+                ok(f"the marker line carries the renderer capability marker ({want_render})")
             else:
                 bad(f"the marker line does not carry the renderer capability marker "
-                    f"({RENDER_MARKER}) - the markdown must be engine-owned")
+                    f"({want_render}) - the markdown must be engine-owned")
 
     # --- 3. the scan table carries a verdict column and every CSV name ---------
     scan_body = strip_fences(section_body(lines, secs, "focusscan"))
@@ -647,6 +666,29 @@ def check_ladder(lines, secs, version):
               "whether that is a defect")
         return []
     ok(f"the Market ladder section carries a table ({len(lrows)} rows)")
+    # The ladder two NEW descriptors (2026-12-02). Both are DESCRIPTORS - a row
+    # is never dropped, de-ranked or excluded for either one.
+    # The v7 DESCRIPTORS (2026-12-02). Both are DESCRIPTORS - a row is never
+    # dropped, de-ranked or excluded for either one. A v6 artifact predates them
+    # and is grandfathered: it is checked against the rules in force when it was
+    # written, so a historical board is never failed for a rule that post-dates it.
+    _h = [norm(x) for x in (headers or [])]
+    if ver_at_least(version, "premarket-artifact-v7"):
+        if not any("pmadv" in x or ("adv" in x and "pm" in x) for x in _h):
+            bad("the Market ladder table has no PM %ADV column - TradingView"
+                "premarket_volume UNDERCOUNTS the consolidated tape (measured 2026-12-02: "
+                "GTLB 285,932 on the scanner against 819,315 on the Nasdaq tape), so the "
+                "absolute volume flatters a thin print and the share of the name own "
+                "30-day average is the comparable measure")
+        else:
+            ok("the Market ladder table publishes a PM %ADV column")
+        if not any("gapraise" in x or ("raise" in x and "gap" in x) for x in _h):
+            bad("the Market ladder table has no Gap:raise column - the gap measured "
+                "against the size of the guidance change that caused it (measured "
+                "2026-12-02: GTLB was +26.93% on a +2.30% FY27 revenue raise = 11.7x, and "
+                "it gave back 87% of the gap in the first hour)")
+        else:
+            ok("the Market ladder table publishes a Gap:raise column")
     fs = find_section(secs, "focusscan")
     if fs and hit[1][0] > fs[1][0]:
         bad("the Market ladder comes AFTER the Focus scan - the market's book must lead")

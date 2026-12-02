@@ -46,7 +46,7 @@ import sys
 # LIVE-SESSION-CONSISTENT (the GATE WINS: an artifact may not call the session not live
 # beside `market_open_at_pull: true`) and GAP-DIRECTION (a gap-DOWN name that moved toward
 # zero narrowed its decline, it did not "extend its gap").
-CONTRACT_VERSION = "premarket-refresh-v4"
+CONTRACT_VERSION = "premarket-refresh-v5"
 
 # ---- the pinned front matter, in order (the spec's "The artifact skeleton — PINNED") ----
 REQUIRED_FM = ["date", "cron", "fire_time_et", "snapshot_et", "source", "status",
@@ -348,13 +348,13 @@ def main():
 
     # ---------------- ## Gap quality ----------------
     gq, gq_head = table_rows(text, ["Gap %", "PM range", "Hold %", "pm %ADV", "Driver",
-                                    "Key level", "Invalidation"])
+                                    "Gap:raise", "Key level", "Invalidation"])
     check(len(gq) == exp_gain + exp_decl, "GQ-ROWS",
           "gap-quality table has %d rows; the headline tables carry %d gainers + %d decliners"
           % (len(gq), exp_gain, exp_decl))
     gq_tickers = []
     for r in gq:
-        if len(r) < 10:
+        if len(r) < 11:
             check(False, "GQ-COLUMNS", "row has %d columns" % len(r))
             continue
         gq_tickers.append(r[0])
@@ -362,9 +362,9 @@ def main():
         base = d[:-len("+ANCHORED")] if d.endswith("+ANCHORED") else d
         check(base in DRIVERS, "GQ-DRIVER-VOCABULARY",
               "%s's Driver %r is not in the fixed vocabulary" % (r[0], d))
-        check(r[8].strip() != "", "GQ-KEY-LEVEL", "%s has no key level" % r[0])
-        check(any(w in r[9].lower() for w in SIDE_WORDS), "GQ-INVALIDATION-SIDE",
-              "%s's invalidation carries no side: %r" % (r[0], r[9]))
+        check(r[9].strip() != "", "GQ-KEY-LEVEL", "%s has no key level" % r[0])
+        check(any(w in r[10].lower() for w in SIDE_WORDS), "GQ-INVALIDATION-SIDE",
+              "%s's invalidation carries no side: %r" % (r[0], r[10]))
         check(num(r[2]) is not None, "GQ-GAP", "%s has no gap %%" % r[0])
     check(len(set(gq_tickers)) == len(gq_tickers), "GQ-UNIQUE", "duplicate ticker in gap quality")
     # The published "NONE is a finding" count must be the TABLE's count and the TABLE's size.
