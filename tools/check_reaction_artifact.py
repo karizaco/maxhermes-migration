@@ -707,7 +707,23 @@ def check(path, reply_text=None):
     # historical board is not judged retroactively (the same pattern as the
     # pipeline-version gates below).
     if scan_d and scan_d >= "2026-12-02":
-        if not re.search(r"prior sess %", text, re.I):
+        # The `prior sess %` naming is the SCHEDULED leg's rule, not the
+        # settlement leg's. In the 08:00 ET scan the US session has NOT opened,
+        # so the screener's move column carries the REFERENCE session's move -
+        # the fleet gate audit (docs/GATE-AUDIT-fleet-november-2026.md 3.6)
+        # measured the foreign rows at -4.25% against -0.78% for the
+        # US-tradeable rows and called that column out as yesterday's move. The
+        # 12:15 ET SETTLEMENT publishes no US rows at all, and its EU/UK move
+        # column is the move of the session that JUST CLOSED - today's settled
+        # move, measured against the prior session's close (`Ref close` /
+        # `Ref asof`) - which is the whole point of the slot. Renaming that
+        # column `prior sess %` would label today's settled move as yesterday's
+        # and leave `Δ vs scan` meaningless; the conforming settlement fixture
+        # in tools/test_reaction_contract.py keeps `Chg %` for the same reason.
+        # Holding the settlement leg to this rule would fail a conforming
+        # artifact - caught 2026-12-02, on the first settlement board published
+        # under the new contract.
+        if not is_settlement and not re.search(r"prior sess %", text, re.I):
             failures.append(
                 "COLUMNS: the move column is not named `prior sess %`. It is the move of "
                 "the REFERENCE session, not today's - measured on 2026-11-13, VIR read "
