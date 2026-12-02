@@ -33,14 +33,20 @@ Exit codes: 0 = conforms, 1 = a check failed, 2 = the artifact could not be read
 """
 
 # CHECKER_VERSION: reaction-checker-2026-11-20.1
-CHECKER_VERSION = "reaction-checker-2026-11-20.1"
+CHECKER_VERSION = "reaction-checker-2026-11-20.1"   # the FLOOR both legs pin - see the note
 import argparse
 import datetime
 import os
 import re
 import sys
 
-CONTRACT = "REACTION_ARTIFACT_V2"
+# The contract the artifact was rendered under. V3 (2026-12-02) adds the
+# `Move vs guidance change` descriptor beside every published row. A V2 artifact
+# is GRANDFATHERED: it is checked against the rules that were in force when it was
+# written, because a checker that fails a historical artifact for a rule that
+# post-dates it is a false alarm.
+CONTRACT = "REACTION_ARTIFACT_V3"
+LEGACY_CONTRACT = "REACTION_ARTIFACT_V2"
 
 # The section skeleton, in order. `## Catalysts` is deliberately absent: the
 # catalyst rides in the row's last column, so a name can never appear twice.
@@ -67,6 +73,9 @@ SETTLE_SECTIONS = [
 ]
 FORBIDDEN_SECTIONS = ["Catalysts"]
 
+# The columns a v3 artifact must carry (2026-12-02). They apply from v3
+# ONWARDS - a v2 artifact predates them and is grandfathered against them.
+V3_REQUIRED_COLUMNS = ["move_vs_guidance"]
 REQUIRED_COLUMNS = ["ref_close_source", "ref_close_asof", "us_tradeable",
                     "move_vs_avg_daily"]
 
@@ -99,6 +108,8 @@ COLUMN_PATTERNS = {
     "ref_close_asof": r"^ref asof$|^ref_close_asof$|^ref asof \(.*\)$",
     "us_tradeable": r"^us tradeable$|^us_tradeable$|^us tradeable \(.*\)$",
     "move_vs_avg_daily": r"^move vs avg daily$|^move_vs_avg_daily$",
+    # The gap measured against the guidance change that caused it (2026-12-02).
+    "move_vs_guidance": r"^move vs guidance change$|^move_vs_guidance$",
     "settle": r"^settle$|^settle state$|^session state$",
     "move_at_scan": r"^move @08:00$|^move at 08:00$|^scan move$",
     "delta_vs_scan": r"^Δ vs scan$|^delta vs scan$|^vs scan$",
@@ -504,9 +515,12 @@ def check(path, reply_text=None):
             failures.append(
                 f"SECTIONS: a separate `## {bad}` section exists - the catalyst belongs "
                 f"in the row's last column (one-table rule)")
-    if CONTRACT not in text:
+    # The artifact names the contract it was rendered under. A V2 artifact is
+    # grandfathered against the v3 clauses.
+    artifact_v3 = CONTRACT in text
+    if not artifact_v3 and LEGACY_CONTRACT not in text:
         failures.append(f"SECTIONS: the artifact does not carry the capability marker "
-                        f"`{CONTRACT}`")
+                        f"`{CONTRACT}` (or the grandfathered `{LEGACY_CONTRACT}`)")
     if is_settlement:
         # The settlement pass publishes NO US rows: at 12:15 ET the US session
         # is open, and a live intraday price presented as a close would be a
@@ -531,7 +545,8 @@ def check(path, reply_text=None):
 
     for title, ti, header, cells, ri in published:
         tag = f"{title} row {ri}"
-        for key in REQUIRED_COLUMNS:
+        # The v3 columns apply from v3 ONWARDS: a v2 artifact predates them.
+        for key in (REQUIRED_COLUMNS + (V3_REQUIRED_COLUMNS if artifact_v3 else [])):
             idx = column_index(header, key)
             if idx is None:
                 failures.append(f"COLUMNS: {tag} — the table has no `{key}` column")

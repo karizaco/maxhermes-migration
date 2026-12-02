@@ -125,7 +125,17 @@ beat-and-raise whose FY27 revenue guidance raise was **+2.30%** - so the move wa
 A reaction that large relative to the news is a **RE-RATING** of the story, and 
 re-ratings are what fade. **It is a descriptor, not a filter**: no name is dropped, 
 de-ranked or excluded for a high ratio, and `n/a` means the name was not moved by a 
-guidance change - not a zero. The arithmetic is shared with the other routines 
+guidance change - not a zero. 
+**WHERE THE NUMBER COMES FROM.** The agent read the issuer's release, so the
+CATALYST cell names the PRIOR and the NEW guide when the name was moved by a
+guidance change - e.g. `FY27 revenue guidance raised to $1,156-1,158M from
+$1,129-1,133M` - and the pipeline derives the % change and the ratio from that
+pair. It is a DESCRIPTOR: no name is dropped, de-ranked or excluded for a high
+ratio, and `n/a` means the guidance change was not sourced - never `0%`. The
+denominator is NAMED (`11.7x revenue`), because a revenue raise and an
+EPS raise are not the same number. A price target is not a guidance change, and a
+pair whose two sides carry different units is not comparable - both publish `n/a`.
+The arithmetic is shared with the other routines 
 (`gap_fundamentals.py`), so the number cannot drift between them.
 `Move vs avg daily` is the point of the actionable layer: a −27% move in a name
 that averages ±3% is a different event from a −8% move in a name that averages
