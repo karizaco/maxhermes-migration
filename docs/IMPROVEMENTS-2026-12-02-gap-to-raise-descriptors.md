@@ -198,3 +198,62 @@ ratio disagreeing with the CSV, the give-back column dropped from the CSV.
 - **#15b publishes a PATH, not a close.** The settlement slot's "no US rows" rule holds (the
   US session is open at 12:15 ET), so the settled US gap path is published as a path with the
   bell recomputed at 16:00 — not as a close that does not exist yet.
+
+---
+
+## 8. The second deployment: the #15/#15b column, in the outputs repo
+
+The change above was made at the SKILL-contract level, because the #15/#15b **pipelines live in
+`karizaco/minimax-cloud-outputs`**, not in this repo. That is now done.
+
+- **`scripts/earnings_reaction_scanner.py`** (`SCRIPT_VERSION 2026-12-01.1 -> 2026-12-02.1`) publishes
+  **`Move vs guidance change`** beside every published row, in six tables: the EU/UK settled
+  table and the US, US QUIET, EU/UK, ASX and APAC/Gulf headline tables.
+- **Where the number comes from.** The agent read the issuer's release, so the CATALYST cell
+  names the PRIOR and the NEW guide when the name was moved by a guidance change (e.g.
+  `FY27 revenue guidance raised to $1,156-1,158M from $1,129-1,133M`); the pipeline derives
+  the % change and the ratio from that pair. The arithmetic is the SAME shared helper
+  (`gap_fundamentals.py`), loaded from disk with an identical local fallback - the pipeline is
+  fetched STANDALONE, so the measure must never be missing from a board.
+- **The honest values.** The denominator is NAMED (`11.7x revenue`) - a revenue raise and an
+  EPS raise are not the same number. `n/a` means the guidance change was not sourced, never
+  `0%`. A price target is not a guidance change, and a pair whose two sides carry different
+  units is not comparable; both publish `n/a`. The connector decides the order:
+  `from A to B` and `A -> B` give (prior, new); `raised to B from A` gives (new, prior).
+- **`ARTIFACT_CONTRACT` moves `REACTION_ARTIFACT_V2 -> REACTION_ARTIFACT_V3`.** The legacy
+  marker STAYS in the pipeline file, so the deployed fetch ladder - which greps for it - keeps
+  matching and no leg fails closed in the window.
+- **The checker** (`tools/check_reaction_artifact.py`) accepts V3, **GRANDFATHERs** a V2 artifact
+  (the v3 clauses apply from v3 ONWARDS), and requires the new column only on a V3 artifact.
+- **`CHECKER_VERSION` is deliberately UNCHANGED** at `reaction-checker-2026-11-20.1`. Both #15 and #15b
+  pin that exact string in their fetch ladder as a FLOOR, so bumping it would fail BOTH legs closed
+  until both prompts were re-deployed in one deliberate step. The floor still rejects a stale
+  pre-fix copy - which would reject a conforming artifact rather than wave it through - so the safe
+  direction is preserved. **The marker moves with the NEXT contract change, and both prompts are
+  re-deployed in that same step.**
+- A cosmetic defect fixed on the way: the AU table's separator row was one cell short of its
+  header. It is now derived from the header, so a column can never be added to one and not the
+  other.
+- **Tests:** the outputs repo's own suite grew to **51 tests, all passing** (six new cases pin the
+  pair, the derived delta and ratio, the price-target refusal, the mixed-unit refusal and the EPS
+  denominator). The migration repo's `tools/test_reaction_contract.py` is unchanged at
+  **36 passed / 1 failed** - the one failure is the pre-existing environmental
+  `the scanner file could not be found`.
+
+### The prompt re-deploys that DID happen (2026-12-02)
+
+The gap-to-raise change touched two deployed prompt files, so both were re-deployed byte-exactly
+with the harness (`tools/deploy_prompts.py --emit` + `cron_update`, schedule and timezone
+always resent, `enabled` never sent):
+
+| routine | task | bytes | verified |
+|---|---|---|---|
+| **#26** | 457175063601252 | 22096 | sha256 `bc03d8c537f6727d` - matches the repo file; the thinking variant survived |
+| **#15b** | 462188555329817 | 13471 | sha256 `f4ad8003de107df1` - matches the repo file |
+
+The fleet-wide drift check then read **27 routines byte-identical to the repo** (exit 0).
+
+**The #26 sequencing hazard, and why it did not bite.** The deployed #26 prompt greps the fetched
+checker for `premarket-brief-artifact-v2`. After the merge the checker carries v3 - and it
+still CONTAINS the v2 string, in `LEGACY_CONTRACT_VERSIONS`, so the old ladder's grep still
+matches. Without that the deployed prompt would have failed closed and published NOTHING.
