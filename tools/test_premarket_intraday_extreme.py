@@ -102,7 +102,7 @@ def render(records, tmp):
     pull = {
         "contract": "premarket-artifact-v6",
         "pull_marker": "premarket-pull-v2",
-        "render_marker": "premarket-render-v1",
+        "render_marker": "premarket-render-v2",
         "gap_trigger": 4.0,
         "volume_floor": 50000,
         "min_executed_shares": 25,
@@ -119,7 +119,7 @@ def render(records, tmp):
                         + str(len(records))
                         + " · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · "
                         "reference close: focus.csv · pull: premarket-pull-v2 · "
-                        "renderer: premarket-render-v1_"),
+                        "renderer: premarket-render-v2_"),
     }
     manifest = {
         "universe_date": "2026-11-17",

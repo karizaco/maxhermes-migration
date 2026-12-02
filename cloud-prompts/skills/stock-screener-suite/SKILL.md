@@ -960,13 +960,13 @@ for U in \
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$P.tmp" "$U" 2>/dev/null
   # The FETCH marker (not the artifact contract marker) is what the ladder
-  # demands: SWEEP_PIPELINE_V3 carries the cron #10 path-ownership guard AND
+  # demands: SWEEP_PIPELINE_V4 carries the cron #10 path-ownership guard AND
   # the volatility-pair fallback (the Cboe delayed-quote CDN answered HTTP 403
   # from the Cloud egress on 2026-11-19, and the V2 copy died at the breadth
   # stage and published NOTHING). An OLD copy served from a CDN would fail
   # every fire on the cron #10 path check or on the missing fallback. The
   # artifact's own `contract:` marker is still V1.
-  if [ -s "$P.tmp" ] && grep -q 'SWEEP_PIPELINE_V3' "$P.tmp" 2>/dev/null; then
+  if [ -s "$P.tmp" ] && grep -q 'SWEEP_PIPELINE_V4' "$P.tmp" 2>/dev/null; then
     mv -f "$P.tmp" "$P"; break
   fi
   rm -f "$P.tmp"
@@ -2108,7 +2108,7 @@ So there are now TWO engines and **one owner per output file**:
 | engine | marker | owns |
 |---|---|---|
 | `scripts/premarket_pull.py` | `premarket-pull-v2` | the NUMBERS: `_premarket-pull.json` (full per-symbol provenance), `premarket-pull.md` (helper table), the market ladder, the driver classes |
-| `scripts/render_premarket_artifact.py` | `premarket-render-v1` | the CONTRACT FILES: `pre-market-gapper.md` and `pre-market-gapper.csv` |
+| `scripts/render_premarket_artifact.py` | `premarket-render-v2` | the CONTRACT FILES: `pre-market-gapper.md` and `pre-market-gapper.csv` |
 
 **Never hand-write `pre-market-gapper.md`.** If the renderer is unavailable there is NO
 artifact — the same rule the pull has always had.
@@ -2143,12 +2143,12 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/cloud-prompts/skills/stock-screener-suite/scripts/render_premarket_artifact.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$R.tmp" "$U" 2>/dev/null
-  if [ -s "$R.tmp" ] && grep -q 'premarket-render-v1' "$R.tmp" 2>/dev/null; then
+  if [ -s "$R.tmp" ] && grep -q 'premarket-render-v2' "$R.tmp" 2>/dev/null; then
     mv -f "$R.tmp" "$R"; break
   fi
   rm -f "$R.tmp"
 done
-if [ ! -s "$R" ] || ! grep -q 'premarket-render-v1' "$R"; then
+if [ ! -s "$R" ] || ! grep -q 'premarket-render-v2' "$R"; then
   echo "render_premarket_artifact.py: UNAVAILABLE - there is no artifact, because the contract"
   echo "markdown is engine-owned. Never hand-write it."
   exit 1
@@ -2264,7 +2264,7 @@ Two files, same directory: `daily-screens/<date>/pre-market-gapper.md` and
 **The marker line** — the first line of the markdown, or within the first 10:
 
 ```
-_contract: premarket-artifact-v6 · flagged: N · scanned: M · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · reference close: <source> · pull: premarket-pull-v2 · renderer: premarket-render-v1_
+_contract: premarket-artifact-v6 · flagged: N · scanned: M · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · reference close: <source> · pull: premarket-pull-v2 · renderer: premarket-render-v2_
 ```
 
 `flagged` and `scanned` MUST match the CSV. The checker asserts both, and it asserts that the

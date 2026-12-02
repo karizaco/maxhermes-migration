@@ -34,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PP_PATH = ROOT / "cloud-prompts" / "skills" / "stock-screener-suite" / "scripts" / "premarket_pull.py"
+RP_PATH = ROOT / "cloud-prompts" / "skills" / "stock-screener-suite" / "scripts" / "render_premarket_artifact.py"
 CK_PATH = ROOT / "tools" / "check_premarket_artifact.py"
 
 
@@ -45,6 +46,7 @@ def _load(path, name):
 
 
 pp = _load(PP_PATH, "pp")
+rp = _load(RP_PATH, "rp")
 ck = _load(CK_PATH, "ck")
 
 # ----------------------------------------------------------------------------------
@@ -103,13 +105,26 @@ def _stub_network():
             ref = SESSION[s][0]
             out[s] = {"close": ref, "premarket_change": round((SESSION[s][4] / ref - 1) * 100, 2),
                       "premarket_high": SESSION[s][7], "premarket_low": SESSION[s][8],
-                      "premarket_volume": int((SESSION[s][3] or 0) * 0.5), "description": s}
-        return out
+                      "premarket_volume": int((SESSION[s][3] or 0) * 0.5), "description": s,
+                      # the pull reads the 30-session average volume under its OWN key
+                      # (average_volume_30d), or the renderer's pm_volume_pct_30d is a
+                      # placeholder on every row
+                      "average_volume_30d": 2000000.0}
+        # _fetch_tv returns (stocks, proxies) - the stub was a bare dict, so the
+        # unpack raised "too many values to unpack" and this suite had been
+        # failing before it reached a single assertion (measured 2026-12-02).
+        return out, {}
 
     pp._best_tape = fake_best_tape
     pp._fetch_info = fake_info
     pp._fetch_cboe = fake_cboe
     pp._fetch_tv = fake_tv
+
+    # the renderer shares the pull's network layer
+    rp._best_tape = fake_best_tape
+    rp._fetch_info = fake_info
+    rp._fetch_cboe = fake_cboe
+    rp._fetch_tv = fake_tv
 
 
 def _write_focus_csv(path):
@@ -247,8 +262,22 @@ def main():
     rc = pp.main(["--from-csv", str(focus), "--out-dir", str(tmp), "--pulls", "4",
                   "--quiet"])
     expect("the helper ran", rc == 0, "rc=%s" % rc)
+    # Since 2026-11-12 the PULL owns the numbers and the RENDERER owns the two
+    # contract files; the pull no longer writes pre-market-gapper.csv itself.
+    # This suite predates that split and had been failing before it reached a single
+    # assertion (the stub returned a bare dict where _fetch_tv returns a 2-tuple,
+    # and the CSV assertion expected the pull to write it). Both are repaired here.
+    man = tmp / "_universe.json"
+    man.write_text(json.dumps({
+        "status": "OK", "fire_date": "2026-11-05", "universe_date": "2026-11-04",
+        "sessions_source": "focus.csv", "sessions_considered": 1,
+        "universe_stale": False, "flags": []}))
+    rc_r = rp.main(["--pull-json", str(tmp / "_premarket-pull.json"),
+                    "--universe-manifest", str(man), "--out-dir", str(tmp),
+                    "--date", "2026-11-05", "--quiet"])
+    expect("the renderer ran", rc_r == 0, "rc=%s" % rc_r)
     csv_path = tmp / "pre-market-gapper.csv"
-    expect("the helper wrote the contract CSV", csv_path.exists())
+    expect("the renderer wrote the contract CSV", csv_path.exists())
     with open(csv_path, newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     expect("one row per Focus name", len(rows) == len(SESSION),
@@ -268,9 +297,12 @@ def main():
     expect("every row carries verdict / exec_shares / ref_close_source",
            not [f for f in failures if "column" in f])
 
-    md = tmp / "pre-market-gapper.md"
+    md = tmp / "pre-market-gapper.md"      # the RENDERER's own artifact (production shape)
     reply = tmp / "reply.txt"
-    _render_artifact(csv_path, md, reply)
+    # the reply is written by the AGENT in production, so this suite still builds one;
+    # but the MARKDOWN under test must be the renderer's - the hand-written fixture
+    # predates the renderer split and no longer satisfies the contract.
+    _render_artifact(csv_path, tmp / "_legacy_fixture.md", reply)
 
     print("[check] a contract-shaped artifact must PASS")
     rc, out = _run_checker(md, csv_path, reply)
@@ -303,9 +335,13 @@ def main():
     # (c) a thin print missing from Flags
     md_c = tmp / "bad_flags.md"
     text = md.read_text(encoding="utf-8")
-    text = "\n".join(ln for ln in text.split("\n")
-                     if not (ln.startswith("- **CAI**") and "quote, not a market" in ln))
-    md_c.write_text(text, encoding="utf-8")
+    # the line's WORDING is the renderer's, so the mutation drops CAI's line from the
+    # FLAGS section whatever it says (the old fixture matched a phrase the renderer
+    # does not use, so the mutation removed nothing and the breach went undetected)
+    head, sep, tail = text.partition("## Flags")
+    tail = "\n".join(ln for ln in tail.split("\n")
+                      if not ln.startswith("- **CAI**"))
+    md_c.write_text(head + sep + tail, encoding="utf-8")
     rc, out = _run_checker(md_c, csv_path, reply)
     expect("a thin print missing from Flags is caught", rc == 1, out[-400:])
 

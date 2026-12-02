@@ -2,7 +2,7 @@
 """
 render_premarket_artifact.py — the renderer that owns the cron #08 contract files.
 
-MARKER: premarket-render-v1
+MARKER: premarket-render-v2
 
 WHY THIS EXISTS
 ---------------
@@ -74,12 +74,30 @@ from zoneinfo import ZoneInfo
 ET = ZoneInfo("America/New_York")
 
 CONTRACT_VERSION = "premarket-artifact-v6"
-RENDER_MARKER = "premarket-render-v1"
+RENDER_MARKER = "premarket-render-v2"
 PULL_MARKER = "premarket-pull-v2"
 
 GAP_TRIGGER_PCT = 4.0
 MIN_PM_VOLUME_SHARES = 50_000
 MIN_EXECUTED_SHARES = 25
+
+
+def setup_verdict(r):
+    """The setup phrase must describe the name's OWN move, not its stylist count.
+
+    Until 2026-12-02 this was `good setup that went nowhere` for every name with 3+
+    stylists, so a name that fell 5.35% was described as having gone nowhere — and the
+    same artifact listed it under the 4-8% ladder band. Found by the 2026-11-24 fire
+    (docs/IMPROVEMENTS-2026-11-24-cron08-setup-verdict-mislabels-a-mover.md); the
+    verdict now carries the direction, so a -5.35% cannot be read as a +5.35%.
+    """
+    g = abs(r["_gap"]) if r["_gap"] is not None else 0.0
+    quality = "good" if len(r["_stylists"]) >= 3 else "decent"
+    if g >= GAP_TRIGGER_PCT:
+        return "%s setup that moved hard — %s, at the bar" % (quality, pct(r["_gap"]))
+    if g < 0.5:
+        return "%s setup that never moved" % quality
+    return "%s setup that went nowhere" % quality
 
 # a tape older than this is STALE: the print behind the gap is not a live market
 STALE_TAPE_MIN = 30.0
@@ -344,8 +362,36 @@ def render(pull: dict, manifest: dict, context: dict, out_dir: Path, fire_date: 
                    else "")
                       for t in top_ladder))
     thin = [r for r in rows if (r["_es"] or 0) < MIN_EXECUTED_SHARES]
-    stale = [r for r in rows if (r["_lag"] or 0) > STALE_TAPE_MIN]
     caveat_bits = []
+    # A reference close that two sources disagree on moves the gap itself (measured
+    # 2026-11-25: 11 of 12 rows carried a CONFLICT and the recomputed gaps moved by
+    # up to 5.61pp), so the count belongs in the caveat line, not only in the CSV.
+    conflict = [r for r in rows if "CONFLICT" in (r.get("base_close_source") or "").upper()]
+    if conflict:
+        caveat_bits.append("**%d of %d reference closes carry a SOURCE CONFLICT** (%s) — the "
+                           "gap is computed on one of two disagreeing closes, and the CSV's "
+                           "`ref_close_source` names both; recomputing against the rejected "
+                           "source moves the gap by several points"
+                           % (len(conflict), scanned,
+                              ", ".join(r["ticker"] for r in conflict)))
+    # The 4% gap is NOT the flag: the flag also needs size behind it. Measured
+    # 2026-11-25: 7 of 12 names printed a >=4% gap and failed the SIZE gate, one of
+    # them on a SINGLE executed share.
+    big_gap_thin = [r for r in rows
+                   if r["_gap"] is not None and abs(r["_gap"]) >= GAP_TRIGGER_PCT
+                   and ((r["_es"] or 0) < MIN_EXECUTED_SHARES
+                        or (r.get("_vol") or 0) < MIN_PM_VOLUME_SHARES)]
+    if big_gap_thin:
+        caveat_bits.append("**the 4%% gap is NOT the gate** — %d name(s) printed a >=4%% gap "
+                           "but fail the SIZE gate (>= %s pre-market shares AND >= %s "
+                           "executed shares): %s"
+                           % (len(big_gap_thin), "{:,}".format(MIN_PM_VOLUME_SHARES),
+                              "{:,}".format(MIN_EXECUTED_SHARES),
+                              ", ".join("%s %s on %s shares"
+                                       % (r["ticker"], pct(r["_gap"]),
+                                          "{:,}".format(int(r["_es"] or 0)))
+                                       for r in big_gap_thin)))
+    stale = [r for r in rows if (r["_lag"] or 0) > STALE_TAPE_MIN]
     if (manifest or {}).get("universe_stale"):
         caveat_bits.append("**the Focus list is from %s, a session behind the denominator "
                            "session %s** — the expected session's sweep has not published, so "
@@ -472,8 +518,7 @@ def render(pull: dict, manifest: dict, context: dict, out_dir: Path, fire_date: 
               vol=("{:,}".format(int(r["_vol"])) if r["_vol"] is not None else "n/a"),
               hi=clean_px(r.get("pm_high")), lo=clean_px(r.get("pm_low")),
               ns=len(r["_stylists"]), no=len(r["_origins"]), prov=prov,
-              setup=("good setup that went nowhere" if len(r["_stylists"]) >= 3
-                     else "decent setup that went nowhere")))
+              setup=setup_verdict(r)))
     if not ranked:
         A("_Every scanned name is FLAGGED._")
     A("")
@@ -545,6 +590,13 @@ def render(pull: dict, manifest: dict, context: dict, out_dir: Path, fire_date: 
     # ---- method ----
     A("## Method, source health & caveats")
     A("")
+    A("- **What the board\'s gap statistics ARE and ARE NOT.** The gap-to-close figures in "
+      "the ladder are measured from the REFERENCE CLOSE (the prior session\'s close) to that "
+      "session\'s close — they describe the day the gap landed. They are NOT the return a "
+      "buyer at the 09:30 open made, and this board publishes no forward return. The flag "
+      "needs |gap| >= 4%% AND >= %s pre-market shares AND >= %s executed shares — the gap "
+      "alone is not the gate."
+      % ("{:,}".format(MIN_PM_VOLUME_SHARES), "{:,}".format(MIN_EXECUTED_SHARES)))
     A("| Source | Endpoint / query | Status | Role |")
     A("|---|---|---|---|")
     A("| Universe resolver | `premarket_universe.py --fire-date %s` | ok | resolved the expected "

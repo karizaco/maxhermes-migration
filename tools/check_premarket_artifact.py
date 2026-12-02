@@ -48,7 +48,7 @@ DRIVER_CLASSES = {"CATALYST", "CRYPTO_BETA", "MARKET_BETA", "SECTOR_BETA",
                   "IDIOSYNCRATIC", "NO_MOVE"}
 
 PULL_MARKER = "premarket-pull-v2"
-RENDER_MARKER = "premarket-render-v1"
+RENDER_MARKER = "premarket-render-v2"
 
 
 def ver_at_least(ver, target):
@@ -351,7 +351,13 @@ def check_csv(path, md_rows, md_verdict_flagged, md_scanned, version=CONTRACT_VE
                 bad(f"CSV row {n} ({tick}) has an invalid driver_class: {dc} "
                     f"(allowed: {', '.join(sorted(DRIVER_CLASSES))})")
             lag = str(r.get("tape_lag_min", "")).strip()
-            if not lag:
+            if not lag and str(r.get("verdict", "")).strip().upper() == "NO_PRINT":
+                # a name that printed NOTHING has no print to age: the pull cannot
+                # produce a lag for it, so demanding one would fail a conforming
+                # artifact (found by reviving tools/test_premarket_contract.py,
+                # 2026-12-02).
+                ok(f"CSV row {n} ({tick}) printed nothing - there is no tape age to publish")
+            elif not lag:
                 bad(f"CSV row {n} ({tick}) has no tape_lag_min - a print's age against the wall "
                     f"clock is what makes a stale tape visible")
             else:
@@ -478,6 +484,29 @@ def check_nonqualifying(lines, secs, rows):
             bad(f"the section states no setup verdict — every non-qualifying name needs one "
                 f"line saying whether it was a good setup that went nowhere or a bad setup")
             break
+        # A name whose OWN published gap is at or beyond the 4% bar moved hard, whatever
+        # its stylist count says. The verdict used to be derived from the stylist count
+        # alone, so a -5.35% name was described as having "gone nowhere" while the same
+        # artifact listed it in the 4-8% ladder band (2026-11-24 fire). The verdict must
+        # now carry the direction.
+        try:
+            gap = abs(float(r.get("pm_gap_pct")))
+        except (TypeError, ValueError):
+            gap = 0.0
+        line = next((ln for ln in body if re.search(rf"\b{re.escape(tick)}\b", ln)), "")
+        if gap >= 4.0:
+            if re.search(r"went nowhere|never moved", line, re.I):
+                bad(f"non-qualifying name {tick} printed a {gap:.2f}% gap but its setup "
+                    f"verdict says it went nowhere — the verdict must describe its own "
+                    f"move (marker: the gap is at the bar)")
+            elif not re.search(r"moved hard", line, re.I):
+                bad(f"non-qualifying name {tick} printed a {gap:.2f}% gap but its setup "
+                    f"verdict does not say it moved hard")
+            else:
+                ok(f"non-qualifying name {tick} ({gap:.2f}% gap) states that it moved hard")
+        elif re.search(r"moved hard", line, re.I):
+            bad(f"non-qualifying name {tick} is described as having moved hard but its "
+                f"published gap is only {gap:.2f}%")
     else:
         ok("every non-qualifying name appears in the section")
     return nonflag

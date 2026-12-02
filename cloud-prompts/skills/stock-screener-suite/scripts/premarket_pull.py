@@ -102,7 +102,7 @@ MIN_REAL_PRINT = 25       # a print of >= 25 shares is a market; 1-2 lots are qu
 # artifact shape (which the checker would fail for no visible reason).
 CONTRACT_VERSION = "premarket-artifact-v6"
 PULL_MARKER = "premarket-pull-v2"       # adaptive pulls, tape lag, driver class, market ladder
-RENDER_MARKER = "premarket-render-v1"   # the renderer that owns the contract files
+RENDER_MARKER = "premarket-render-v2"   # the renderer that owns the contract files
 GAP_TRIGGER_PCT = 4.0        # unchanged since the routine was written
 MIN_PM_VOLUME_SHARES = 50_000  # unchanged
 MIN_EXECUTED_SHARES = 25     # the print that carries the gap must have size behind it

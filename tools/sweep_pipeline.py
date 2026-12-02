@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cron #09 daily-sweep pipeline — the ONE command that produces the artifact.
 
-CAPABILITY MARKER: SWEEP_PIPELINE_V1
-FETCH MARKER: SWEEP_PIPELINE_V3 (V2 = the cron #10 path-ownership guard;
+CAPABILITY MARKER: SWEEP_PIPELINE_V2
+FETCH MARKER: SWEEP_PIPELINE_V4 (V2 = the cron #10 path-ownership guard;
              V3 = the volatility-pair fallback + the computed regime cells)
 
 WHY THIS EXISTS
@@ -74,13 +74,13 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-CAPABILITY_MARKER = "SWEEP_PIPELINE_V1"
+CAPABILITY_MARKER = "SWEEP_PIPELINE_V2"
 
 # FETCH MARKER (2026-11-13).  The ARTIFACT contract marker above is unchanged
 # on purpose — the published files and their shapes did not change — but the
 # FETCH ladder in the skill spec now demands this string, so a CDN-cached copy
 # of the OLD script (with the broken cron #10 guard) cannot win the race.
-FETCH_MARKER = "SWEEP_PIPELINE_V3"
+FETCH_MARKER = "SWEEP_PIPELINE_V4"
 # V3 (2026-11-19): the volatility pair has a Yahoo fallback (the Cboe CDN
 # answers 403 from the Cloud egress), and the regime cells are computed
 # from the data instead of printed as literals. The fetch ladder demands
@@ -1178,6 +1178,36 @@ def _pct(v, nd=2):
     return "—" if v is None else f"{float(v):+.{nd}f}%"
 
 
+# --- origin classes (2026-12-02) -------------------------------------------
+# A name can reach this book through a SETUP screen (an anticipation coil, an EP9M
+# coil, a VCP, a shoryuken impulse) or through a MOMENTUM screen (a 4% break, a 10%
+# gap, a 5-day gainer, a volume breakout). Measured over 53 sessions (2026-09-16 ->
+# 2026-11-30), entered at the next session's open and scored against SPY over the
+# identical window, the two cohorts do NOT behave alike: in the master book the setup
+# cohort returned +3.25% at T+5 (65.2% beat, t=+7.33, n=2,444) while the momentum-only
+# cohort returned -3.28% (36.1% beat, t=-18.77, n=1,687). The predictor is how far the
+# name had ALREADY moved on the screen session - the median tier-A name had already
+# risen 12.07%. So the class and the already-moved number are published on every row.
+SETUP_ORIGIN_TOKENS = ("K_stockbee_anticipation", "shoryuken", "coil", "VCP",
+                       "breakout", "B_stockbee_ep9m", "B_tv_ep9m")
+MOMENTUM_ORIGIN_TOKENS = ("A_stockbee_4pct", "D_qullamaggie_ep", "E_qullamaggie",
+                         "TV_volume_breakout", "A_tv_breakout_4pct", "G_peoplewish")
+
+
+def origin_class(origins) -> str:
+    """setup | momentum | setup+momentum | other - from the name's ORIGINS."""
+    o = "|".join(origins or [])
+    s = any(t in o for t in SETUP_ORIGIN_TOKENS)
+    m = any(t in o for t in MOMENTUM_ORIGIN_TOKENS)
+    if s and m:
+        return "setup+momentum"
+    if s:
+        return "setup"
+    if m:
+        return "momentum"
+    return "other"
+
+
 # ------------------------------------------------------------- the renderers
 
 def build_csv_rows(results: dict, tv_by: dict, enrichment: dict,
@@ -1212,6 +1242,8 @@ def build_csv_rows(results: dict, tv_by: dict, enrichment: dict,
             "stylists": "|".join(stylists),
             "n_stylists": c.get("n_stylists"),
             "origins": "|".join(origins),
+            "origin_class": origin_class(origins),
+            "already_moved_pct": _num(screen_chg),
             "source": c.get("source"),
             "data_as_of": c.get("data_as_of"),
             "data_date": t1_date,
@@ -1626,6 +1658,60 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
                         ("fresh", "trigger screens only")):
         n = sum(1 for c in results["candidates"] if c.get("source") == src)
         lines.append(f"| `{src}` | {label} | {n} |")
+    # --- how to read this book (2026-12-02) ----------------------------------
+    # The book is a STATE DETECTOR: a name is here because a screen fired on it. That
+    # does not mean the move is still available - measured over 53 sessions, the SETUP
+    # cohort and the MOMENTUM-only cohort do not behave alike, and the predictor is how
+    # far the name had ALREADY moved on the screen session. So publish both.
+    _comp = {}
+    for _r in (csv_rows or {}).values():
+        _k = _r.get("origin_class") or "other"
+        _comp[_k] = _comp.get(_k, 0) + 1
+    _moved = [float(_r["already_moved_pct"]) for _r in (csv_rows or {}).values()
+              if _r.get("already_moved_pct") is not None]
+    lines += [
+        "",
+        "## How to read this book — what each name had ALREADY done",
+        "",
+        "The book is a **state detector**: a name is here because a screen fired on it, "
+        "not because the move is still available. The two origin classes do NOT behave "
+        "alike. Measured over 53 sessions (2026-09-16 → 2026-11-30), entered at the next "
+        "session's open and scored against SPY over the identical window, in the master "
+        "book the **setup** cohort returned +3.25% at T+5 (65.2% beat, t=+7.33, n=2,444) "
+        "and the **momentum-only** cohort returned −3.28% (36.1% beat, t=−18.77, n=1,687). "
+        "The predictor is how far the name had already moved on the screen session.",
+        "",
+        "| origin class | names | what it means |",
+        "|---|---|---|",
+    ]
+    for _k, _lab in (("setup", "a SETUP screen fired (anticipation coil, EP9M, VCP, shoryuken)"),
+                   ("setup+momentum", "both a setup and a momentum screen fired"),
+                   ("momentum", "a MOMENTUM screen fired (4% break, 10% gap, 5-day gainer, volume breakout)"),
+                   ("other", "no classified origin")):
+        if _comp.get(_k):
+            lines.append(f"| `{_k}` | {_comp[_k]} | {_lab} |")
+    if _moved:
+        _s = sorted(_moved)
+        _med = _s[len(_s) // 2]
+        _avg = sum(_s) / len(_s)
+        lines += [
+            "",
+            f"**Already moved:** the median name in this book had already moved "
+            f"**{_med:+.2f}%** on its screen session (mean {_avg:+.2f}%), and "
+            f"**{sum(1 for x in _s if x > 4)} of {len(_s)}** were already up more than 4%. "
+            f"A name that has already run is the cohort that gave the move back. "
+            f"`origin_class` and `already_moved_pct` are published on every row of "
+            f"`tier-a.csv`, `focus.csv` and `master.csv`, so the split can be read "
+            f"without re-deriving it.",
+        ]
+    lines += [
+        "",
+        "**Signal dates.** The FRESH book is the cron day's settled bar; the T+1 "
+        "cross-check is shibui's newest ingested session (`data_date` on every row). A "
+        "row whose `data_date` is older than that is CARRIED, and carried names measured "
+        "−6.79% at T+5 against −2.06% for fresh ones — treat a carried row as stale, not "
+        "as a signal.",
+    ]
     lines += [
         "",
         "## Screen coverage — the assertion that makes the book publishable",
