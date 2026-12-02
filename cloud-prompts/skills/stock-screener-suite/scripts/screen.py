@@ -700,6 +700,7 @@ mc AS (
 hist AS (
   SELECT q.symbol, q.date, q.open, q.high, q.low, q.close, q.volume,
      LAG(q.close, 5)  OVER w AS close_5d_ago,
+     LAG(q.close, 10) OVER w AS close_10d_ago,
      LAG(q.close, 21) OVER w AS close_21d_ago,
      LAG(q.close, 63) OVER w AS close_63d_ago,
      LAG(q.close, 126) OVER w AS close_126d_ago,
@@ -770,7 +771,8 @@ E_qullamaggie_5d_gainers AS (
   SELECT 'E_qullamaggie_5d_gainers' AS origin, symbol, close,
      NULL AS rs_12m, NULL AS rs_6m, NULL AS rs_3m, NULL AS rs_1m,
      adr_pct_20d, adv_dollar_20d,
-     (close / NULLIF(close_5d_ago, 0) - 1) * 100 AS m1, NULL AS m2,
+     (close / NULLIF(close_5d_ago, 0) - 1) * 100 AS m1,
+     (close / NULLIF(close_10d_ago, 0) - 1) * 100 AS m2,
      COUNT(*) OVER () AS rows_passing
   FROM hist
   WHERE date = '{date}'
@@ -783,7 +785,8 @@ F_qullamaggie_5d_losers AS (
   SELECT 'F_qullamaggie_5d_losers' AS origin, symbol, close,
      NULL AS rs_12m, NULL AS rs_6m, NULL AS rs_3m, NULL AS rs_1m,
      NULL AS adr_pct_20d, adv_dollar_20d,
-     (close / NULLIF(close_5d_ago, 0) - 1) * 100 AS m1, NULL AS m2,
+     (close / NULLIF(close_5d_ago, 0) - 1) * 100 AS m1,
+     (close / NULLIF(close_10d_ago, 0) - 1) * 100 AS m2,
      COUNT(*) OVER () AS rows_passing
   FROM hist
   WHERE date = '{date}'

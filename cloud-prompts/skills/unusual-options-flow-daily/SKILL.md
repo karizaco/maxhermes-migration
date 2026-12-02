@@ -214,7 +214,7 @@ session's settled figure, so intraday V/OI is an upper bound). The routine still
 The relative screen needs ~60 chains and ~150k contracts. That is far past what can be parsed in
 context, so it is a **published script**, not a procedure:
 
-`cloud-prompts/_shared/relvol_screen.py` (marker `RELVOL_SCREEN_V1`)
+`cloud-prompts/_shared/relvol_screen.py` (marker `RELVOL_SCREEN_V2`)
 
 ```bash
 S=/workspace/relvol_screen.py
@@ -224,13 +224,13 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/cloud-prompts/_shared/relvol_screen.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$S.tmp" "$U" 2>/dev/null
   # a 404 body is non-empty JSON, and an OLD copy silently lacks the new sections
-  # ALL THREE markers are required: RELVOL_SCREEN_V1 (the engine family), ENGINE_REV=2 (the rev
+  # ALL THREE markers are required: RELVOL_SCREEN_V2 (the engine family), ENGINE_REV=2 (the rev
   # that adds the universe-labelled front matter, the bias-tag self-check, the wide book and
   # Pass A) and FLOOR_DISCLOSURE_V1 (the coverage-floor disclosure). The rev marker is what stops
   # a pre-2026-11-06 copy from winning the ladder — the old copy carries RELVOL_SCREEN_V1 too, so
   # one marker cannot tell them apart. The floor marker is what stops a pre-2026-11-16 copy from
   # winning it: that copy has the rev-2 markers and silently lacks the published floor.
-  if head -1 "$S.tmp" 2>/dev/null | grep -q '^#!' && grep -q 'RELVOL_SCREEN_V1' "$S.tmp" 2>/dev/null \
+  if head -1 "$S.tmp" 2>/dev/null | grep -q '^#!' && grep -q 'RELVOL_SCREEN_V2' "$S.tmp" 2>/dev/null \
      && grep -q 'ENGINE_REV=2' "$S.tmp" 2>/dev/null && grep -q 'FLOOR_DISCLOSURE_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CBOE_API_HOST_V1' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
@@ -239,7 +239,7 @@ for U in \
 done
 ```
 
-If the copy you fetched carries `RELVOL_SCREEN_V1` but NOT `ENGINE_REV=2`, you have a pre-2026-11-06
+If the copy you fetched carries `RELVOL_SCREEN_V2` but NOT `ENGINE_REV=2`, you have a pre-2026-11-06
 engine: re-fetch with the ladder above (the contents API is tried first and is authoritative), and
 if it still will not serve rev 2, fall back to the legacy method below and say so in the header.
 **Do not publish an artifact from a pre-rev-2 engine and call it current** — it has no

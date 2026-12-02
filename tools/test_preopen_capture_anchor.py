@@ -74,7 +74,10 @@ def stub_everything(band, second_sample):
         "rows": band, "up": len(band), "down": 0, "total": len(band), "truncated": []}
     pc.call_scanner_premarket = lambda tickers: {"rows": {}, "total": 0, "requested": 0}
     pc.call_scanner_closes = lambda tickers: {"rows": second_sample}
-    pc.resolve_catalysts = lambda pool, run_dt, top_n, pool_names, pool_pcts: {}
+    # the capture's resolve_catalysts grew a pool_caps argument; the stub had to follow,
+    # or this suite failed before it reached an assertion (pre-existing since the
+    # segment-signal change on 2026-11-30).
+    pc.resolve_catalysts = lambda pool, run_dt, top_n, pool_names, pool_pcts, pool_caps: {}
     # No waiting in a test.
     pc.time = types.SimpleNamespace(sleep=lambda s: None)
 

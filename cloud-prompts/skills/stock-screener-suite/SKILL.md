@@ -2606,6 +2606,19 @@ Weekdays at 09:45, 10:15, 10:45, 11:15 ET — of those, only 09:45 ET is a deplo
   minutes.
 - **Publish the NEAR MISSES too:** a name is a near miss when `rvol_now >= NEAR_MISS_FLOOR` and
   `rvol_now < RVOL_ALERT_THRESHOLD`, with both its current and its prior value.
+- **The TIERS ARE NOT A QUALITY RANKING — publish the measured tier ordering (2026-12-02).**
+  The tier ladder reads like "the extreme volume is the best name", and it is not. Over 53
+  sessions (2026-09-16 → 2026-11-30), entered at the same session's close and scored against
+  SPY over the identical window, this book's own tiers ranked the OTHER way round at T+5:
+  **NEAR MISS +1.73% (60.5% winners) > WATCH −1.70% > ALERT −1.40%** (803 / 192 / 132 name-
+  events). The ALERT tier is the smallest and noisiest. So the artifact must publish a line
+  beginning **`Tier ordering:`** that says the tiers rank the MEASUREMENT, not the outcome,
+  and carries the measured numbers. The trend column earns its place too: ACCELERATING was
+  better at T+5 (+0.82% vs +0.57%) and DECELERATING better at T+1 (+0.67% vs −0.04%), so
+  publish `rvol_trend` beside the level, not just the level.
+- **The artifact carries a contract marker** (`contract: focus-rvol-alert-v2`), like the other
+  routines' artifacts, so a board published under the old tier wording is grandfathered
+  rather than failed for a rule that post-dates it.
 - **Publish the TREND, not just the level:** every name carries `rvol_now`, `rvol_prev`,
   `rvol_at_09_38` and `rvol_trend` (ACCELERATING / STABLE / DECELERATING).
 - **Do NOT write "crosses from < 1 to > 3".** That was the old time-scaled projection metric
@@ -2737,13 +2750,13 @@ for U in \
   # so one of them CAN serve stale bytes - the contents API is not CDN-cached, so it is
   # tried FIRST.
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'focus-rvol-alert-v1' "$C.tmp" 2>/dev/null; then
+     && grep -q 'focus-rvol-alert-v2' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'focus-rvol-alert-v1' "$C" 2>/dev/null; then
-  echo "check_focus_rvol_artifact.py: UNAVAILABLE (no copy carrying focus-rvol-alert-v1)"
+if [ ! -s "$C" ] || ! grep -q 'focus-rvol-alert-v2' "$C" 2>/dev/null; then
+  echo "check_focus_rvol_artifact.py: UNAVAILABLE (no copy carrying focus-rvol-alert-v2)"
   echo "no artifact; no push"
   exit 1
 fi

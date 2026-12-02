@@ -29,12 +29,13 @@ import os
 import re
 import sys
 
-CONTRACT_VERSION = "in-play-artifact-v3"
+CONTRACT_VERSION = "in-play-artifact-v4"
 # v1 and v2 boards are GRANDFATHERED: they are checked against the rules that were in
 # force when they were written. A checker that fails a historical board for a rule that
 # post-dates it is a false alarm, and the fleet's auditors treat those as findings — so
 # the marker decides which rule set applies.
-LEGACY_CONTRACT_VERSIONS = ("in-play-artifact-v1", "in-play-artifact-v2")
+LEGACY_CONTRACT_VERSIONS = ("in-play-artifact-v1", "in-play-artifact-v2",
+                            "in-play-artifact-v3")
 # The Tier B publication rule that v2 introduces.
 TIER_B_MAX_ROWS = 10
 TIER_B_MIN_MOVE_PCT = 5.0
@@ -442,6 +443,23 @@ def check_md(path, slot, csv_rows=None):
             bad(f"the artifact carries contract '{got if got else '?'}', expected "
                 f"'{CONTRACT_VERSION}' — it was produced by an older copy of the spec. "
                 "Re-read the skill spec and rebuild it.")
+    # --- 2b. the 5-DAY EXPECTATION must be stated (v4 boards only) ----------
+    # Measured over 53 sessions (2026-09-16 -> 2026-11-30), entered at the next
+    # session's open and scored against SPY over the identical window, the board's
+    # own tiers do NOT rank quality: at the pre-close slot TECH_WATCH (-2.05%) beat
+    # Tier A (-3.45%) and Soft-A (-4.01%) at T+5, and at 09:50 Tier A (-2.57%)
+    # lost to TECH_WATCH (-0.25%). The board is a MOVER board: a name in it has
+    # already moved, and a 5-day hold gives the move back. So a v4 board must say
+    # so - otherwise the tier names read as a quality ranking and they are not one.
+    if got == CONTRACT_VERSION:
+        if re.search(r"5[- ]day expectation", alltext, re.I):
+            ok("the artifact states its 5-day expectation")
+        else:
+            bad("the artifact does NOT state a 5-day expectation. The tiers rank MOVEMENT, "
+                "not quality: measured over 53 sessions the pre-close board's TECH_WATCH "
+                "(-2.05% at T+5) beat Tier A (-3.45%) and Soft-A (-4.01%). Publish a line "
+                "beginning '5-day expectation:' saying what a 5-day hold on this board is "
+                "expected to do.")
     # --- 3. the pace band must be published WITH the pace numbers --------------
     # The pace measure belongs to the OPEN slot only. The pre-close board's measure
     # is RVol, and the band is a property of the opening-share regime, not of RVol.

@@ -599,7 +599,7 @@ checker before you push, and fix the artifact if it fails.
 Both boards carry a marker line near the top:
 
 ```
-- **Contract:** `in-play-artifact-v3` · slot `open` · fire 2026-11-16 09:50 ET
+- **Contract:** `in-play-artifact-v4` · slot `open` · fire 2026-11-16 09:50 ET
 ```
 
 The marker tells the checker (and the next run) which contract the artifact was built
@@ -613,6 +613,27 @@ rule and the count-match rule below.** A board published under `in-play-artifact
 `in-play-artifact-v2` is GRANDFATHERED: the checker applies the rules that were in force when
 it was written, so a historical board is never failed for a rule that post-dates it. New
 boards carry v3.
+
+#### The 5-day expectation (required, both slots)
+
+This board is a **MOVER board**: a name is in it because it is moving, and a 5-day hold on a
+name that has already moved gives the move back. The tiers rank **movement, not quality** —
+measured over 53 sessions (2026-09-16 → 2026-11-30), entered at the next session's open and
+scored against SPY over the identical window:
+
+| board | Tier A | Soft-A | TECH_WATCH | Tier B | Tier C |
+|---|---|---|---|---|---|
+| pre-close (15:50) | −3.45% | −4.01% | **−2.05%** | −2.83% | −7.24% |
+| open (09:50) | −2.57% | −2.93% | **−0.25%** | −1.80% | −0.31% |
+
+(T+5 vs SPY, 24,813 and 10,562 name-events.) The tier that looks most interesting — Tier A —
+is **not** the tier that held: TECH_WATCH beat it in both slots, and Soft-A (the names that
+moved hardest) was the worst. The audit is `docs/GATE-AUDIT-fleet-november-2026.md`.
+
+So every board must publish **one line beginning `5-day expectation:`** saying what a 5-day
+hold on this board is expected to do. Publish the measured number for the board you are
+writing and name the tier the reader should treat as the book. The checker fails a board
+that omits it (from `in-play-artifact-v4`; earlier boards are grandfathered).
 
 #### Section order
 

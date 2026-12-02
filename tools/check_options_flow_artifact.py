@@ -97,6 +97,9 @@ UNIVERSE_MARKERS = ("universe", "pass-b", "pass b", "mega-cap", "megacap",
 # The marker decides whether clause G applies. An artifact that predates the contract and
 # declares no marker is REPORTED, not failed.
 FLOOR_CONTRACT_DATE = "2026-11-16"
+# From this date the HEADLINE must carry the bias tag and say the book ranks flow,
+# not direction (measured 2026-12-02 over the November runs).
+HEADLINE_BIAS_DATE = "2026-12-02"
 FLOOR_CONTRACT_ID = "universe-floor-v1"
 
 # The routine's 8 names. The floor must NAME them, so the checker holds the same list the
@@ -574,6 +577,26 @@ def check_md(path):
             if k in FM_RATIO_KEYS and not any(mk in v.lower() for mk in UNIVERSE_MARKERS):
                 fails += bad(f"front matter '{k}' publishes a ratio without naming its universe: "
                              f"{v!r}")
+        # ---- D2. the HEADLINE carries the bias and says what the book is (2026-12-02)
+        # Measured over the November runs, the names this book published had NO
+        # directional edge: the call side and the put side both fell (-4.28% at T+5
+        # against SPY, n=141). The composite ranks UNUSUAL FLOW, not direction, so
+        # the headline must carry the bias tag and say so - otherwise a reader takes
+        # the table for a long/short list.
+        if date and date >= HEADLINE_BIAS_DATE:
+            h_rel_m = re.search(r"^## .*relative-volume leaders", text, re.M | re.I)
+            if h_rel_m:
+                head_block = text[h_rel_m.start():h_rel_m.start() + 1600]
+                has_bias = re.search(r"\*\*Bias:", head_block) is not None
+                says_flow = re.search(r"not direction|ranks UNUSUAL FLOW", head_block, re.I) is not None
+                if has_bias and says_flow:
+                    ok("the headline states the bias and says the book ranks flow, not direction")
+                else:
+                    fails += bad("the headline does not state the BIAS, or does not say that "
+                                 "the book ranks unusual FLOW and not direction. Measured over "
+                                 "the November runs the call side and the put side both fell "
+                                 "(-4.28% at T+5 vs SPY), so the direction has to come from the "
+                                 "bias tag, not from the table.")
         # ---- D. the relative screen leads ----
         h_rel = re.search(r"^## .*relative-volume leaders", text, re.M | re.I)
         h_ser = re.search(r"^## .*series book", text, re.M | re.I)

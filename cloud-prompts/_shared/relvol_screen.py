@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RELVOL_SCREEN_V1 — unusual options flow by RELATIVE volume.
+"""RELVOL_SCREEN_V2 — unusual options flow by RELATIVE volume.
 
 Replaces the absolute-volume ranking of cron #16 with size-normalised measures, so a
 $1.8B name can outrank a $5.2T one. Also emits the legacy absolute "series book" on the
@@ -18,7 +18,7 @@ Usage
 import argparse, csv, collections, datetime, json, math, os, re, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-RELVOL_SCREEN_V1 = 1
+RELVOL_SCREEN_V1 = 2
 # ENGINE_REV=2 — adds the universe-labelled front matter, the bias-tag self-check that ABORTS the
 # write on a contradiction, the wide book (legacy method over the relative screen's universe) and
 # the Pass A watchlist leg. The RELVOL_SCREEN_V1 marker is unchanged on purpose: the fetch ladder
@@ -575,7 +575,7 @@ def self_test():
             print(f"self-test FAILED: {label} — a wrong tag ({wrong}) was accepted", file=sys.stderr)
             return 1
     print(json.dumps({"self_test": "passed", "cases": [c[0] for c in cases],
-                      "engine_rev": ENGINE_REV, "marker": "RELVOL_SCREEN_V1",
+                      "engine_rev": ENGINE_REV, "marker": "RELVOL_SCREEN_V2",
                       "floor_disclosure": f"FLOOR_DISCLOSURE_V{FLOOR_DISCLOSURE_V1}",
                       "cboe_api_host": f"CBOE_API_HOST_V{CBOE_API_HOST_V1}",
                       "floor_contract": FLOOR_CONTRACT}, indent=1))
@@ -842,6 +842,17 @@ def main():
 
 
     W("## Headline — relative-volume leaders, multi-day book (DTE ≥ 1)\n")
+    # THE BIAS TAG IS THE HEADLINE (2026-12-02). Measured over the November runs,
+    # the names this book publishes had NO directional edge: the call side and the
+    # put side both fell (-4.28% at T+5 against SPY, n=141), because the composite
+    # ranks UNUSUAL FLOW, not direction. So the headline must carry the bias tag
+    # and say what the book is, or a reader takes it as a long/short list.
+    W(f"**Bias: {wide_stats['tag']}** (put/call {wide_stats['ratio']:.2f} on the "
+      f"{wide_stats.get('n', '?')}-name book; series book {leg_stats['tag']}, put/call "
+      f"{leg_stats['ratio']:.2f}). **This book ranks UNUSUAL FLOW, not direction.** "
+      f"The names are not a long list and not a short list — measured over the "
+      f"November runs the call side and the put side both fell, so the direction has "
+      f"to come from the bias tag above, not from the table.\n")
     W("Ranked by the composite relative score. Same-day expiry flow on an event day is dominated by the "
       "mega-caps; the multi-day book is where positioning accumulates — and it is where the relative "
       "screen and the absolute screen diverge most.\n")

@@ -944,6 +944,18 @@ def test_checker_accepts_conforming():
 def test_checker_bites():
     """Every mutation must make the checker FAIL — and must actually change the text."""
     muts = [
+        # 2026-12-02: a board on or after that date must name the move column
+        # `prior sess %` and say which rows are US-returnable. The conforming fixture
+        # is dated 2026-11-05, so these two cases move it forward and then strip the
+        # two statements back out.
+        ("C-no-prior-sess-column",
+         lambda t: t.replace("2026-11-05", "2026-12-02").replace("Prior sess %", "Change %"),
+         None, "the move column was renamed back to Change % on a 2026-12-02 board"),
+        ("C-no-us-returnable",
+         lambda t: t.replace("2026-11-05", "2026-12-02")
+         .replace("US-listed and tradeable vs foreign-only", "rows vs rows")
+         .replace("US-returnable", "rows").replace("US-actionable", "rows"),
+         None, "a 2026-12-02 board does not say which rows are US-returnable"),
         ("C-no-marker",
          lambda t: t.replace("- artifact_contract: REACTION_ARTIFACT_V2",
                              "- artifact_contract: REACTION_ARTIFACT_V1"),

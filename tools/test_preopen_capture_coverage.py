@@ -116,7 +116,10 @@ def install_stubs(cap, band, explained):
     cap.call_scanner_premarket = lambda syms: {"rows": {}, "total": 0,
                                                "requested": len(syms)}
 
-    def fake_resolve(pool, cutoff, budget, names=None, pcts=None):
+    # the capture's resolve_catalysts grew a pool_caps argument (the segment
+    # signal, 2026-11-30); the stub had to follow or this suite failed before it
+    # reached an assertion.
+    def fake_resolve(pool, cutoff, budget, names=None, pcts=None, caps=None):
         # The provider answers for the names it has news about; the rest come back
         # empty. The POOL is the budget, and it is ranked by |%| - the same order the
         # board publishes its table in.

@@ -702,6 +702,26 @@ def check(path, reply_text=None):
         if not cm:
             failures.append("COUNTS: `rows_dropped_stale_ref` is not a number")
 
+    # ---- 2026-12-02: the move column is named for what it is, and the
+    # US-returnable set is stated. Gated on the artifact's OWN session date, so a
+    # historical board is not judged retroactively (the same pattern as the
+    # pipeline-version gates below).
+    if scan_d and scan_d >= "2026-12-02":
+        if not re.search(r"prior sess %", text, re.I):
+            failures.append(
+                "COLUMNS: the move column is not named `prior sess %`. It is the move of "
+                "the REFERENCE session, not today's - measured on 2026-11-13, VIR read "
+                "`Close 12.12, Chg % -7.69` against `Ref close 13.13` while the live "
+                "number was `Pre-mkt % -16.67`. A reader who takes the column as "
+                "today's move double-counts a return that already happened.")
+        if not re.search(r"us[- ]returnable|US-actionable|actionable rows", text, re.I):
+            failures.append(
+                "SECTIONS: the artifact does not say which rows are US-RETURNABLE. The "
+                "EU/UK rows are a MID-SESSION LIVE snapshot at 08:00 ET and the ASX/APAC "
+                "rows are closed-session rows; measured over the November runs the "
+                "foreign rows read -4.25% at T+5 against -0.78% for the US-tradeable "
+                "rows. Say which rows are actionable.")
+
     # ---- the new contract applies from its own pipeline version ---------
     # A contract's first covered day is the day the CONTRACT landed. The
     # 2026-11-12 artifact was produced by pipeline 2026-11-11.2, which had

@@ -38,6 +38,18 @@ Surfaces the price action that the pre-market brief missed: every name in the S&
 
 ## ARTIFACT FORMAT CONTRACT v2 — `REACTION_ARTIFACT_V2` (authoritative)
 
+> **2026-12-02 — two rules added, gated on the artifact's own session date (2026-12-02 or
+> later).** (1) **The move column is named for what it is: `prior sess %`** (it was `change %`
+> in the US table and `Chg %` in the settled table). It is the move of the REFERENCE session —
+> measured on 2026-11-13, VIR read `Close 12.12, Chg % -7.69` against `Ref close 13.13 /
+> Ref asof 2026-11-11`, while the live number was `Pre-mkt % -16.67`. A reader who takes
+> the column as today's move double-counts a return that already happened.
+> (2) **The US-RETURNABLE set is the US tables only.** The EU/UK rows are a MID-SESSION LIVE
+> snapshot at 08:00 ET (the EU/UK session closes at 11:30 ET in winter) and the ASX/APAC rows
+> are closed-session rows; neither is a US-tradeable entry. Measured over the November runs,
+> the foreign rows read -4.25% at T+5 against -0.78% for the US-tradeable rows — the gap is
+> the measurement, not the names. So the artifact must say which rows are US-actionable.
+
 **This section is the contract. The pipeline that renders the artifact is
 `scripts/earnings_reaction_scanner.py` in `karizaco/minimax-cloud-outputs`
 (`SCRIPT_VERSION` + the marker `REACTION_ARTIFACT_V2`); the rest of this file
@@ -511,7 +523,8 @@ instead of asking the reader to trust it.
 ## Audit line
 ```
 
-**The settled table** carries: Ticker, Market, Venue, Close, Chg %, **Move
+**The settled table** carries: Ticker, Market, Venue, Close, **Prior sess %** (renamed from
+`Chg %` on 2026-12-02 — it is the PRIOR session's move), **Move
 @08:00**, **Δ vs scan**, Currency, Move vs avg daily, Ref close, Ref source,
 Ref asof, Settle, US tradeable, Last earnings, Earn, Catalyst.
 
@@ -773,7 +786,10 @@ Major ASX names with off-cycle quarterly reports (CSL, CBA, BHP, RIO, NAB) repor
     authoritative; the skeleton is fixed:
     1. **TL;DR** (≤5 lines): how many AMC reactions, pre-market gaps, EU reactions, ASX reactions, APAC/Gulf reactions, biggest mover across all sections, and how many EU rows are live vs settled. Note the EU/AU/APAC earnings-detection limitation.
     2. **Actionable read**: move vs the name's own history, US-listed vs foreign-only, and the one not-yet-fully-priced hypothesis per region.
-    3. **US — Headline table:** ticker, venue, close, change %, pre-market %, post-market %, move vs avg daily, ref close, ref source, ref asof, US tradeable, last earnings, tag, earnings-driven, catalyst.
+    3. **US — Headline table:** ticker, venue, close, **prior sess %** (2026-12-02: the column is
+       RENAMED from `change %` — it is the move of the REFERENCE session, not today's), pre-market %,
+       post-market %, move vs avg daily, ref close, ref source, ref asof, US tradeable, last earnings,
+       tag, earnings-driven, catalyst.
     4. **US — QUIET one-liners** (cap 15 lines), same required columns.
     5. **EU/UK — Headline table:** ticker, market, venue, close, change %, currency, move vs avg daily, ref close, ref source, ref asof, **settle**, US tradeable, last earnings, earnings-driven, catalyst.
     6. **AU (ASX) — Headline table:** same, without the market column.

@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """
-CAPTURE_SCRIPT_VERSION: 2026-11-30.1
+CAPTURE_SCRIPT_VERSION: 2026-12-02.1
+# CAPTURE_SLOT_ANCHOR_V1 - the capability marker for the SLOT + PRICE ANCHOR: every
+# row says which checkpoint wrote it and what its price is anchored to. The 09:50 slot
+# runs after the scanner has rolled `close` to the live price, which FREEZES
+# `premarket_change`/`premarket_close` at the 09:30 print - so the 09:50 tape's price
+# is a 09:30 print and a reader who does not know that reads a stale price as a live
+# one. Measured 2026-12-02: the checkpoint's checker refuses an artifact without
+# these fields, so the procedure's fetch ladder must demand this marker.
 # CAPTURE_ANCHOR_GUARD_V1 - the capability marker the procedure's fetch ladder demands,
 # so a STALE copy (one with no market-closed guard) cannot win it.
 # CAPTURE_ANCHOR_ROLL_V1 - the capability marker for the ROLL PROBE: the build that can
@@ -574,6 +581,30 @@ def resolve_slot(cp):
                          f"({mins - best[0]} min late dispatch)")
     return None, (f"checkpoint slot {cp} is more than {SNAP_MAX_MIN} min past its own "
                   f"slot — no filename invented")
+
+
+def _slot_and_anchor(row_dt, checkpoint=None):
+    """Which checkpoint wrote this row, and WHAT PRICE the row's number is anchored to.
+
+    The 08:30 checkpoint runs before the regular session opens, so its price is a
+    pre-open print. The 09:50 checkpoint runs AFTER the scanner has rolled `close`
+    to the live regular-session price, which FREEZES `premarket_change` and
+    `premarket_close` at the 09:30 print. So the 09:50 tape's price and pct are a
+    09:30 print, not a 09:50 print - and a reader who does not know that reads a
+    stale price as a live one. The row now says which slot wrote it and what the
+    price is anchored to (measured 2026-12-02).
+    """
+    try:
+        et = row_dt.astimezone(_et())
+    except Exception:
+        return "unknown", "unknown anchor"
+    stamp = et.strftime("%H:%M")
+    slot = (checkpoint or "").strip()
+    if not slot:
+        slot = "0830" if (et.hour, et.minute) < (9, 30) else "0950"
+    if slot == "0830":
+        return slot, "pre-open print (%s ET)" % stamp
+    return slot, "09:30 print, FROZEN at the open (captured %s ET)" % stamp
 
 
 def _et():
@@ -2318,6 +2349,9 @@ def build(date_str, checkpoint, top_n=8):
                 "ref_scanner_close": pr.get("ref_scanner_close"),
                 # The DOLLAR behind the print, and the sign probe's verdict.
                 "pm_notional": pm_notional(pr),
+                # WHICH SLOT wrote this row, and what its price is anchored to.
+                "slot": _slot_and_anchor(row_dt, checkpoint)[0],
+                "price_anchor": _slot_and_anchor(row_dt, checkpoint)[1],
                 "sign_conflict": False,
                 # The provider's own sentiment for this ticker, when it has one.
                 "sentiment": None,

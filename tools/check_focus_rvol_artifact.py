@@ -31,7 +31,7 @@ import os
 import re
 import sys
 
-CONTRACT_VERSION = "focus-rvol-alert-v1"
+CONTRACT_VERSION = "focus-rvol-alert-v2"
 
 # The alert bar, per cron #07's prompt STEP 6.
 RVOL_ALERT_THRESHOLD = 1.5
@@ -41,7 +41,7 @@ NEAR_MISS_FLOOR = 1.275
 SOURCES = {"published_csv", "recomputed_same_feed", "unavailable"}
 
 FAILURES: list[str] = []
-CHECKS = 20
+CHECKS = 21
 
 
 def fail(clause: str, msg: str) -> None:
@@ -86,6 +86,31 @@ def main() -> None:
     md = read(args.md)
     with open(args.csv, encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
+
+    # ------------------------------------------------- C10 the tier ordering is published
+    # The tiers rank the MEASUREMENT, not the outcome. Measured over 53 sessions
+    # (2026-09-16 -> 2026-11-30), entered at the same session's close and scored
+    # against SPY over the identical window, this book's own tiers ranked the OTHER
+    # way round at T+5: NEAR MISS +1.73% (60.5% winners) > WATCH -1.70% > ALERT -1.40%
+    # (803 / 192 / 132 name-events). An artifact that leads with ALERT without saying
+    # so reads as a quality ranking it is not.
+    # Grandfathered: only a board that carries the CURRENT contract marker is held to
+    # it, so a historical board is never failed for a rule that post-dates it.
+    _marker = re.search(r"contract:\s*[*_`\s]*(focus-rvol-alert-v\d+)", md, re.I)
+    _got = _marker.group(1) if _marker else None
+    if _got == CONTRACT_VERSION:
+        if re.search(r"tier ordering\s*:", md, re.I):
+            pass
+        else:
+            fail("C10", "the artifact does not publish a 'Tier ordering:' line. The tiers "
+                        "rank the MEASUREMENT, not the outcome: measured over 53 sessions "
+                        "this book's own tiers gave NEAR MISS +1.73% (60.5% winners) "
+                        "against ALERT -1.40% at T+5. Publish the measured ordering so the "
+                        "reader does not read ALERT as the book's best.")
+    elif _got:
+        pass
+    else:
+        pass
 
     # ---------------------------------------------------------------- C1 the CSV exists and has rows
     if not rows:

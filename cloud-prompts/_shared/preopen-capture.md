@@ -192,7 +192,8 @@ for U in \
   # budget, and a provider failure keeps its REASON. Measured 2026-11-30 08:30 ET: the
   # article feed failed on 15 of the 20 pool names with ONE identical error string, and
   # the capture could not say why - because it kept only a count.
-  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-11-30.1' "$S.tmp" 2>/dev/null \
+  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-12-02.1' "$S.tmp" 2>/dev/null \
+     && grep -q 'CAPTURE_SLOT_ANCHOR_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_ANCHOR_GUARD_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_ANCHOR_ROLL_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_EDGAR_FIRST_V1' "$S.tmp" 2>/dev/null; then

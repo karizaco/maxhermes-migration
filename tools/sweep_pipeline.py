@@ -1317,7 +1317,11 @@ def render_parabolic_csv(path: Path, symbols: list[str], cands: dict,
             "m1_5d_move_pct", "m2_10d_move_pct", "adr_pct_20d", "adv_dollar_20d",
             f"close_{t1_date}", f"chg_pct_{t1_date}",
             f"close_{cron_date}", f"chg_pct_{cron_date}", f"volume_{cron_date}",
-            "n_stylists", "source", "data_as_of"]
+            "n_stylists", "source", "data_as_of",
+            # the short/long books are a TRADE: publish the entry, the stop level and
+            # the row's OWN signal date (the folder date is the publication date,
+            # and the rows carry mixed vintages).
+            "signal_date", "entry", "stop_level", "already_moved_pct"]
     rows = []
     for sym in symbols:
         c = cands.get(sym, {})
@@ -1339,6 +1343,13 @@ def render_parabolic_csv(path: Path, symbols: list[str], cands: dict,
             f"volume_{cron_date}": t.get("volume"),
             "n_stylists": c.get("n_stylists"), "source": c.get("source"),
             "data_as_of": c.get("data_as_of"),
+            "signal_date": c.get("data_as_of"),
+            "entry": "next session's open",
+            # the stop is the REVERSAL DAY'S CLOSE: the short thesis (the parabolic
+            # move is unwinding) is dead if the name closes back above it; the long
+            # mirror is the same level from the other side.
+            "stop_level": t.get("close"),
+            "already_moved_pct": d.get("m1"),
         })
     write_csv(path, rows, cols)
 
@@ -1704,6 +1715,31 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
             f"`tier-a.csv`, `focus.csv` and `master.csv`, so the split can be read "
             f"without re-deriving it.",
         ]
+    # the actionable list: the SETUP cohort of the FOCUS book (>=2 stylists), least-run
+    # first - a name that has not already run is the one the audit says still has move.
+    _setup = []
+    for _sym, _r in (csv_rows or {}).items():
+        if not str(_r.get("origin_class") or "").startswith("setup"):
+            continue
+        _ns = _r.get("n_stylists")
+        try:
+            _ns = int(_ns)
+        except (TypeError, ValueError):
+            continue
+        if _ns < 2:
+            continue
+        _am = _r.get("already_moved_pct")
+        _setup.append((_am if _am is not None else 1e9, _sym, _am))
+    _setup.sort()
+    if _setup:
+        lines += [
+            "",
+            "**The setup cohort in the FOCUS book** (a setup screen fired; least-run first): "
+            + ", ".join("`%s`%s" % (_sym, (" (%+.1f%% already moved)" % _am) if _am is not None else "")
+                          for _am, _sym, _am2 in _setup)
+            + ". These are the names the November audit found that still had move left; "
+              "the momentum cohort of the same books gave the move back.",
+        ]
     lines += [
         "",
         "**Signal dates.** The FRESH book is the cron day's settled bar; the T+1 "
@@ -1892,6 +1928,37 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
             f"| {s} | {_fmt(d.get('m1'))} | {_fmt(d.get('adr_pct_20d'))} | {_fmt(t.get('close'))} | "
             f"{_pct(t.get('change_pct'))} |"
         )
+    lines += [
+        "",
+        "### The short book — a first-class screen (entry, stop, invalidation)",
+        "",
+        "This is a **short** book, and it is the strongest signal the suite publishes: over "
+        "53 sessions (2026-09-16 → 2026-11-30), entered at the next session's open and "
+        "scored against SPY over the identical window, it returned **+3.28% at T+5** (71.5% "
+        "winners, t=+7.86). It works because it is a **reversal detector wearing a momentum "
+        "label**: the rows carry the parabolic 5-session move AND the first reversal day, "
+        "and the published rows are not forward-filtered.",
+        "",
+        "| Item | Rule |",
+        "|---|---|",
+        "| Signal | the name is up 25%+ over five sessions (ADR ≥ 5%, ≥ $50M ADV) and its "
+        "first reversal day is already in the cron day's close |",
+        "| Entry | **the next session's open** — never the signal session's close |",
+        "| Stop | **the reversal day's close** (published per row as `stop_level`): a name "
+        "that closes back above it says the dip was bought and the short is wrong |",
+        "| Invalidation | the same level from the other side — see `stop_level`; the "
+        "long-reversal book uses it as a floor |",
+        "| Signal date | per row, `signal_date` — the folder date is the PUBLICATION date, "
+        "and these books carry mixed vintages |",
+        "| Sizing | `adr_pct_20d` is published per row; `already_moved_pct` is how far the "
+        "name had already run when the screen fired |",
+        "",
+        "**Caveat:** the book is a short list built from 5-session gainers, so it is a "
+        "MOMENTUM cohort in origin — and the fleet audit measured that momentum cohorts are "
+        "the ones that fade. What makes this book work is the reversal day already in the "
+        "price, which is why the entry and the stop are published explicitly here rather "
+        "than left to the reader.",
+    ]
     lines += [
         "",
         f"**Long / mean-reversion candidates ({len(results['long_reversal_candidates'])}):** the names down 25%+ over five sessions.",

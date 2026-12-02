@@ -565,6 +565,16 @@ def check_script(path):
           "the capture reports the provider failures in its own ledger")
 
     # ------------------------------------------------------------------
+    # THE SLOT AND THE PRICE ANCHOR (2026-12-02). The 09:50 tape's price and pct
+    # are a FROZEN 09:30 print: at 09:30 the scanner rolls `close` to the live
+    # regular-session price while `premarket_change`/`premarket_close` stop moving.
+    # A reader who does not know that reads a stale price as a live one. The row
+    # must therefore say which slot wrote it and what its price is anchored to.
+    check("price_anchor" in t and "slot" in t and "_slot_and_anchor" in t,
+          "the capture publishes the SLOT and the PRICE ANCHOR on every row - the 09:50 "
+          "tape's price is a frozen 09:30 print and the row has to say so")
+
+    # ------------------------------------------------------------------
     # SEC EDGAR IS THE SOURCE OF RECORD (2026-11-17). Without it the coverage
     # floor could not be CLEARED: the news vendor's ticker index held no
     # in-window article for ANY of the 13 movers the 2026-11-16 checkpoints could

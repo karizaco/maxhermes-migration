@@ -48,7 +48,7 @@ def _load(path, name):
 
 ck = _load(CK_PATH, "ck")
 
-CONTRACT = "in-play-artifact-v3"
+CONTRACT = "in-play-artifact-v4"
 # The legacy markers are still honoured: a board written before 2026-11-15 is checked
 # against the rules in force when it was written (grandfathered), so a historical
 # artifact is never failed for a rule that post-dates it. v2 is the version the
@@ -59,8 +59,8 @@ CONTRACT_V2 = "in-play-artifact-v2"
 # The number of checks the checker MUST report for a conforming OPEN artifact.
 # Every check reports on its PASS path — a silent pass is indistinguishable
 # from a check that never ran (see the delta-source check, fixed 2026-11-06).
-OPEN_CHECK_COUNT = 44
-PRECLOSE_CHECK_COUNT = 29
+OPEN_CHECK_COUNT = 45   # +1: the 5-day-expectation check (in-play-artifact-v4)
+PRECLOSE_CHECK_COUNT = 30  # +1: the same 5-day-expectation check applies to the pre-close slot
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +206,8 @@ footprint can be invisible on the board.** This table is ranked by the OPENING G
 
 ## Method and caveats
 
+- **5-day expectation:** this is a MOVER board — the tiers rank movement, not quality.
+  Measured over 53 sessions, TECH_WATCH (-0.25% at T+5) beat Tier A (-2.57%) at this slot.
 - The pace measure is a screening measure, not a measurement. The {ck.PACE_CONSTANT}
   opening-share constant is regime-dependent (the daily median spans 10.77% and 16.49%),
   and **pace is not comparable with the pre-close slot's RVol**.
@@ -377,6 +379,8 @@ The board turned over into a de-rate. Twelve names matter into the close.
 
 ## Method and caveats
 
+- **5-day expectation:** this is a MOVER board — the tiers rank movement, not quality.
+  Measured over 53 sessions, TECH_WATCH (-2.05% at T+5) beat Tier A (-3.45%) at this slot.
 - The pre-close slot's measure is **RVol** on the trailing-10 full-session denominator.
   It is a different quantity from the open slot's `pace` and the two are never comparable.
 
@@ -651,7 +655,7 @@ def mut_no_tier_count(md, csv_text):
 
 
 def mut_stale_contract_marker(md, csv_text):
-    res = mutate(md, csv_text, r"in-play-artifact-v3", "in-play-artifact-v0")
+    res = mutate(md, csv_text, r"in-play-artifact-v4", "in-play-artifact-v0")
     if res is None:
         return None
     m_md, m_csv = res

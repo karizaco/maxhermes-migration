@@ -148,6 +148,7 @@ def write_md(path: str, rows, compliant: bool) -> None:
         "cron: 07\n"
         "rvol_alert_threshold: 1.5\n"
         "universe_source: focus_plus_wider\n"
+        "contract: focus-rvol-alert-v2\n"
         "wider_universe_size: 2\n"
         "wider_universe_source: focus+master+17\n"
         "---\n\n"
@@ -160,6 +161,10 @@ def write_md(path: str, rows, compliant: bool) -> None:
         "| symbol | universe | rvol_now | prev_session_rvol | prev_session_rvol_source | tier |\n"
         "|---|---|---|---|---|---|\n"
         + table([r for r in rows if r[1] == "wider"])
+        + ("\n### Tier ordering\n\n"
+           "Tier ordering: the tiers rank the MEASUREMENT, not the outcome. Measured over "
+           "53 sessions this book's own tiers gave NEAR MISS +1.73% (60.5% winners) against "
+           "ALERT -1.40% at T+5.\n" if compliant else "")
         + "\n### Counts\n\n"
         "- universe size: " + str(len(rows)) + "\n"
         "- Required count: 7\n"
@@ -194,6 +199,21 @@ def main() -> None:
             failures.append(f"the COMPLIANT artifact was rejected (exit {rc}):\n{out}")
         else:
             print("  ok   compliant artifact -> CONTRACT OK")
+
+        # ---- a v2 board that does NOT publish the tier ordering must FAIL on C10
+        md = os.path.join(tmp, "notier.md"); cp = os.path.join(tmp, "notier.csv")
+        write_csv(cp, COMPLIANT, with_source=True)
+        write_md(md, COMPLIANT, compliant=True)
+        body = open(md, encoding="utf-8").read()
+        body = "\n".join(ln for ln in body.split("\n") if "Tier ordering:" not in ln)
+        open(md, "w", encoding="utf-8").write(body)
+        rc, out = run_checker(md, cp)
+        if rc == 0:
+            failures.append("a v2 artifact without the tier ordering PASSED - the rule is a no-op")
+        elif "[C10]" not in out:
+            failures.append("a v2 artifact without the tier ordering did not trip C10")
+        else:
+            print("  ok   a v2 artifact without the tier ordering trips C10")
 
         # ---- the shape that shipped must FAIL, and specifically on the silencing clause
         md = os.path.join(tmp, "bad.md"); cp = os.path.join(tmp, "bad.csv")
