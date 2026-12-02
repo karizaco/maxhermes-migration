@@ -108,7 +108,7 @@ DATE_RULE_EFFECTIVE = "2026-11-17"
 # The capture script the procedure must demand. The version moves when the capture's
 # MEASURED OUTPUT changes, so a stale copy cannot win the fetch ladder and publish a
 # different number than the board.
-CAPTURE_VERSION = "2026-11-30.1"
+CAPTURE_VERSION = "2026-12-02.1"   # the SLOT + PRICE ANCHOR build
 # ---------------------------------------------------------------------------
 # THE ANCHOR RULE (2026-11-26).
 # ---------------------------------------------------------------------------
