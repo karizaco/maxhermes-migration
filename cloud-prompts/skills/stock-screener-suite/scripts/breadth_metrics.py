@@ -480,6 +480,51 @@ def _yahoo_bars(sym: str, p1: int, p2: int, interval: str) -> list:
     return out
 
 
+def _bar_is_complete(stamp, interval: str, want_dt) -> bool:
+    """Is the bar stamped at `stamp` a CLOSED bar as of `want_dt`?
+
+    A 5-minute bar stamped at T aggregates the trades of [T, T+5min) and is only a CLOSED
+    bar at T+5min. At a fire clock of 14:00:00 ET the bar stamped 14:00 was still FORMING,
+    so the last CLOSED bar at that instant is the one stamped 13:55. Selecting the bar
+    stamped AT the clock publishes a print from after the fire — and, on a delayed fire,
+    a print that did not exist when the fire was dispatched.
+
+    Measured 2026-12-02 (cron #10): the helper published the 14:00-stamped bar
+    (VIX 18.57 / VIX3M 20.49 @ "14:00:00 ET") while the last CLOSED bar at that clock
+    was the 13:55 one (18.63 / 20.54). The published quote time was also wrong: it named
+    the bar's START stamp, not the instant the bar closed.
+
+    A daily bar carries the whole session, so it is treated as complete at its stamp
+    (the session's own bar is what the daily fallback is for).
+    """
+    if interval == "5m":
+        return stamp + timedelta(minutes=5) <= want_dt
+    return stamp <= want_dt
+
+
+def _select_closed_stamp(shared, day, want_dt, interval: str):
+    """The latest CLOSED bar stamp in `shared` for `day`, at/before `want_dt`.
+
+    Returns `None` when no bar had closed by `want_dt` — the caller then falls back to
+    the daily bar. Module-level so the rule can be tested without a network.
+    """
+    cands = [t for t in shared if t.date() == day]
+    cands = [t for t in cands if _bar_is_complete(t, interval, want_dt)]
+    return cands[-1] if cands else None
+
+
+def _latest_closed_stamp(day_stamps, interval: str, now_dt):
+    """The latest CLOSED bar in `day_stamps` as of `now_dt` — the replay test's basis.
+
+    It must use the SAME closed-bar rule as the pinned stamp. The feed carries the bar
+    that is FORMING right now (stamped at the current 5-minute boundary), so judging the
+    replay test on raw stamps would tell an on-time live fire at 14:00:00 that "later bars
+    exist, so this is a replay" — when the 13:55 bar it just pinned WAS the live print.
+    """
+    closed = [t for t in day_stamps if _bar_is_complete(t, interval, now_dt)]
+    return closed[-1] if closed else None
+
+
 def _vix_session_mode(interval: str, want_time, pinned_stamp, latest_day_stamp) -> str:
     """Describe the volatility pair's provenance HONESTLY.
 
@@ -506,8 +551,8 @@ def _vix_session_mode(interval: str, want_time, pinned_stamp, latest_day_stamp) 
                 "(Yahoo keeps ~60 days of %s bars); the session's own bar is published"
                 % interval)
     if latest_day_stamp is not None and latest_day_stamp > pinned_stamp:
-        return ("replay — reconstructed from the pinned %s bar at the fire clock (later %s bars "
-                "exist in the feed, so the print at the fire clock is no longer the live one)"
+        return ("replay — reconstructed from the pinned %s bar at the fire clock (later COMPLETED "
+                "%s bars exist in the feed, so the print at the fire clock is no longer the live one)"
                 % (interval, interval))
     return ("regular hours — live print (Yahoo %s bar pinned to the fire clock; it is the latest "
             "bar the feed carries for that session)" % interval)
@@ -536,16 +581,28 @@ def _vix_from_yahoo(session_date: str | None = None, fire_time_et: str | None = 
         want_time = datetime.strptime("%02d:%02d:%02d" % tuple(parts[:3]), "%H:%M:%S").time()
 
     def pick(bars_a, bars_b):
-        """The latest bar stamp shared by BOTH series, on the fire day, at/before the clock."""
+        """The latest CLOSED bar stamp shared by BOTH series, on the fire day, at/before the clock.
+
+        "CLOSED" matters: a 5-minute bar stamped at T covers [T, T+5min), so at a fire
+        clock of 14:00:00 the last closed bar is the one stamped 13:55 (see
+        `_bar_is_complete`). Taking the bar stamped AT the clock publishes a print from
+        after the fire.
+
+        BOTH series must share the stamp: `^VIX` carries ~129 bars on a session (it trades
+        overnight) against ~54 for `^VIX3M`, so a per-symbol "last bar before the clock"
+        would mix two different moments. A pair that mixes two moments is not a pair.
+        """
         map_a = {t: c for t, c in bars_a}
         map_b = {t: c for t, c in bars_b}
         shared = sorted(set(map_a) & set(map_b))
-        shared = [t for t in shared if t.date() == day]
         if want_time:
-            shared = [t for t in shared if t.time() <= want_time]
-        if not shared:
+            want_dt = datetime.combine(day, want_time, tzinfo=ET)
+            stamp = _select_closed_stamp(shared, day, want_dt, interval)
+        else:
+            day_all = [t for t in shared if t.date() == day]
+            stamp = day_all[-1] if day_all else None
+        if stamp is None:
             return None, map_a, map_b
-        stamp = shared[-1]
         return stamp, map_a, map_b
 
     p1 = int(datetime(day.year, day.month, day.day, tzinfo=ET).timestamp()) - 6 * 86400
@@ -563,10 +620,17 @@ def _vix_from_yahoo(session_date: str | None = None, fire_time_et: str | None = 
         if stamp is None:
             raise ValueError("no shared bar for ^VIX/^VIX3M on " + session_date)
 
-    # the LATEST bar the feed carries for that session — the replay test.
+    # The LATEST CLOSED bar the feed carries for that session — the replay test.
+    #
+    # It must be judged on the same CLOSED basis as the pinned bar, or the test inverts.
+    # The feed carries the bar that is FORMING right now (stamped at the current 5-minute
+    # boundary), so an on-time live fire at 14:00:00 would find a 14:00-stamped bar in the
+    # feed and conclude "later bars exist, so this is a replay" — when the 13:55 bar it just
+    # pinned WAS the live print. Only bars that had CLOSED by the pull instant count.
     shared_all = sorted(set(map_a) & set(map_b))
     day_all = [t for t in shared_all if t.date() == day]
-    latest_day_stamp = day_all[-1] if day_all else None
+    now_dt = datetime.now(ET)
+    latest_day_stamp = _latest_closed_stamp(day_all, interval, now_dt)
     vix = map_a[stamp]
     vix3m = map_b[stamp]
 
@@ -583,7 +647,11 @@ def _vix_from_yahoo(session_date: str | None = None, fire_time_et: str | None = 
     return {
         "vix": round(vix, 2),
         "vix3m": round(vix3m, 2),
-        "quote_time_et": stamp.strftime("%Y-%m-%d %H:%M:%S ET"),
+        # The quote time is the instant the bar CLOSED, not the stamp it was labelled
+        # with — a 5m bar stamped 13:55 closes at 14:00:00, so quoting "13:55:00" for
+        # it names the wrong moment.
+        "quote_time_et": (stamp + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S ET")
+                         if interval == "5m" else stamp.strftime("%Y-%m-%d %H:%M:%S ET"),
         "source": ("Yahoo chart API (^VIX / ^VIX3M) — FALLBACK: the Cboe delayed-quote CDN "
                    "answered HTTP 403 (Cloudflare) from this egress; both symbols read from "
                    "the SAME %s bar, pinned to the fire day and clock" % interval),
@@ -594,6 +662,8 @@ def _vix_from_yahoo(session_date: str | None = None, fire_time_et: str | None = 
         "vix_stable": True,
         "session_bar_date": stamp.date().isoformat(),
         "session_bar_stamp_et": stamp.strftime("%Y-%m-%d %H:%M:%S ET"),
+        "session_bar_close_et": ((stamp + timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M:%S ET")
+                                 if interval == "5m" else stamp.strftime("%Y-%m-%d %H:%M:%S ET")),
     }
 
 

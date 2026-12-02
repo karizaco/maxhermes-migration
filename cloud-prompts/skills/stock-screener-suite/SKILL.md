@@ -564,6 +564,29 @@ that case. The published `source` names the source that actually served the numb
 > live or reconstructed** — the `session_mode` string is the Agent's raw material, not a
 > sentence to paste verbatim.
 
+> **THE PINNED BAR MUST BE THE LAST *COMPLETED* BAR (fixed 2026-12-02).** A 5-minute bar stamped at
+> T covers [T, T+5min) and is only a CLOSED bar at T+5min. At a 14:00:00 ET fire clock the bar
+> stamped 14:00 was still FORMING, so the last closed bar is the one stamped **13:55** — and its
+> quote time is **14:00:00 ET** (the instant it closed), not the 13:55 stamp. The helper selected
+> the still-forming bar: on the 2026-12-02 fire it published VIX 18.57 / VIX3M 20.49 (the 14:00
+> bar) where the closed 13:55 bar reads **18.63 / 20.54**, and it labelled the quote time with the
+> bar's start stamp. On a DELAYED fire that is a print from after the fire — one that did not
+> exist when the fire was dispatched. The selection is now
+> `breadth_metrics._bar_is_complete` (covered by `scripts/test_breadth_completed_bar.py`).
+>
+> **Both symbols must be read from ONE shared bar.** `^VIX` carries ~129 bars on a session (it
+> trades overnight) against ~54 for `^VIX3M`, so the two series do not share every stamp — a
+> per-symbol "last bar before the clock" mixes two different moments, and a pair that mixes two
+> moments is not a pair. Intersect the stamps, then take the latest shared one.
+>
+> **When the platform stalls the fire, the live layer is a RECONSTRUCTION and must say so.** The
+> 2026-12-02 fire was dispatched at 14:00:00 ET and blocked for **61 minutes** (`stall_min: 61`)
+> before the first tool call. The bridge's `market-recap` would then serve the ~15:05 tape, not
+> the fire's tape, so the live layer is rebuilt from Yahoo's 5-minute bars pinned to the fire
+> clock; the volatility block must say "reconstructed at the fire clock", the `session_mode` must
+> say reconstruction rather than live print, and **the stall counts as a degraded source**
+> (`degraded_sources` = 2: the Cboe 403 and the stall), so the reply's `errors:` matches.
+
 
 #### 3.5.6 THE FRONT MATTER — structured, never a concatenated string
 
