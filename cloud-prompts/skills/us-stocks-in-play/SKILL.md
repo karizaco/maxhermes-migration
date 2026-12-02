@@ -851,12 +851,15 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/check_in_play_artifact.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$C.tmp" "$U" 2>/dev/null
-  if [ -s "$C.tmp" ] && grep -q 'in-play-artifact-v3' "$C.tmp" 2>/dev/null; then
+  # The marker is mandatory: from 2026-12-02 the board must publish its 5-day
+  # expectation, and only a v4 checker enforces it. A cached OLD checker would pass
+  # a board that omits the line.
+  if [ -s "$C.tmp" ] && grep -q 'in-play-artifact-v4' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-[ -s "$C" ] || { echo "check_in_play_artifact.py: UNAVAILABLE — no copy carrying the v3 marker"; \
+[ -s "$C" ] || { echo "check_in_play_artifact.py: UNAVAILABLE — no copy carrying the v4 marker"; \
                   echo "do NOT run a stale checker; fix the artifact and push nothing"; exit 1; }
 python3 "$C" --md /workspace/us-stocks-in-play/$ARTIFACT_NAME \
               --csv /workspace/us-stocks-in-play/$CSV_NAME \

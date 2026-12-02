@@ -228,7 +228,8 @@ for U in \
   # that adds the universe-labelled front matter, the bias-tag self-check, the wide book and
   # Pass A) and FLOOR_DISCLOSURE_V1 (the coverage-floor disclosure). The rev marker is what stops
   # a pre-2026-11-06 copy from winning the ladder — the old copy carries RELVOL_SCREEN_V1 too, so
-  # one marker cannot tell them apart. The floor marker is what stops a pre-2026-11-16 copy from
+  # one marker cannot tell them apart (RELVOL_SCREEN_V2 is what tells the 2026-12-02
+  # bias-headline build apart from its predecessor). The floor marker is what stops a pre-2026-11-16 copy from
   # winning it: that copy has the rev-2 markers and silently lacks the published floor.
   if head -1 "$S.tmp" 2>/dev/null | grep -q '^#!' && grep -q 'RELVOL_SCREEN_V2' "$S.tmp" 2>/dev/null \
      && grep -q 'ENGINE_REV=2' "$S.tmp" 2>/dev/null && grep -q 'FLOOR_DISCLOSURE_V1' "$S.tmp" 2>/dev/null \

@@ -19,6 +19,13 @@ import argparse, csv, collections, datetime, json, math, os, re, statistics, sub
 from concurrent.futures import ThreadPoolExecutor
 
 RELVOL_SCREEN_V1 = 2
+# RELVOL_SCREEN_V2 - the capability marker for the BIAS-IN-THE-HEADLINE build (2026-12-02):
+# the headline opens with the bias tag and says the book ranks unusual FLOW, not
+# direction. The CONSTANT NAME above stays `RELVOL_SCREEN_V1` on purpose: the DEPLOYED
+# prompt's fetch ladder demands that string literally, so renaming it would break the
+# routine - exactly the ENGINE_REV lesson. This marker is what tells the new build
+# apart from the old one, and the skill's ladder demands it.
+RELVOL_SCREEN_V2 = 2
 # ENGINE_REV=2 — adds the universe-labelled front matter, the bias-tag self-check that ABORTS the
 # write on a contradiction, the wide book (legacy method over the relative screen's universe) and
 # the Pass A watchlist leg. The RELVOL_SCREEN_V1 marker is unchanged on purpose: the fetch ladder
