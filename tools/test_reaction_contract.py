@@ -867,6 +867,84 @@ def test_checker_accepts_settlement():
         ok("B3 the checker accepts the settlement artifact")
 
 
+def _dec02_settle_artifact():
+    """The settlement artifact as it looks on a 2026-12-02 board.
+
+    The 2026-12-02 contract (the fleet gate audit) gates the `prior sess %`
+    column naming and the US-returnable statement on the board's OWN date, so
+    a settlement board dated 2026-12-02 is the FIRST settlement artifact the
+    new contract ever sees. Its EU/UK move column is the move of the session
+    that just closed - today's settled move - so it keeps `Chg %`; the US
+    session is open at 12:15 ET, so there is no US-returnable set to state.
+    """
+    t = CONFORMING_SETTLE_ARTIFACT
+    t = t.replace("# Earnings reaction scanner — 2026-11-11 (EU settlement pass)",
+                  "# Earnings reaction scanner — 2026-12-02 (EU settlement pass)")
+    t = t.replace("- Fire time (ET): 2026-11-11 12:16:04 Tue",
+                  "- Fire time (ET): 2026-12-02 12:15:00 Wed")
+    t = t.replace("earnings/2026-11-11-reactions.md", "earnings/2026-12-02-reactions.md")
+    # the session that settled on 2026-12-02, against its 2026-12-01 close
+    t = t.replace("| yahoo_chart_daily | 2026-11-10 | 2026-11-11 | settled |",
+                  "| yahoo_chart_daily | 2026-12-01 | 2026-12-02 | settled |")
+    t = t.replace("| 2026-11-03 (2d ago) |", "| 2026-11-30 (2d ago) |")
+    t = t.replace("| 2026-11-11 (0d ago) |", "| 2026-12-02 (0d ago) |")
+    t = t.replace("H1 FY26 interim results Nov 11:", "H1 FY26 interim results Nov 30:")
+    t = t.replace("earnings-reactions:2026-11-11", "earnings-reactions:2026-12-02")
+    return t
+
+
+DEC02_SETTLE_ARTIFACT = _dec02_settle_artifact()
+
+
+def test_checker_accepts_dec02_settlement():
+    """A settlement board dated 2026-12-02 must pass the 2026-12-02 contract.
+
+    THE REGRESSION (2026-12-02). The new contract gates the `prior sess %`
+    column naming on the board's own date, so the first settlement artifact
+    published under it was rejected by the checker for a rule that belongs to
+    the SCHEDULED leg: the settlement's `Chg %` is TODAY's settled move, not
+    the reference session's move. The sibling rule (the US-returnable
+    statement) was exempted for the settlement leg hours earlier; this rule
+    was not, and it blocked the 12:15 ET slot's only artifact.
+    """
+    rc, out = run_checker(DEC02_SETTLE_ARTIFACT)
+    if rc != 0:
+        bad("B3-dec02-settlement",
+            f"the checker rejected a conforming 2026-12-02 settlement artifact "
+            f"(exit {rc}):\n{out}")
+    else:
+        ok("B3 the checker accepts a 2026-12-02 settlement artifact")
+
+
+def test_dec02_settlement_gates_still_bite():
+    """The exemption must not switch the settlement rules off for a new board."""
+    cases = [
+        ("C-dec02-settle-column-missing",
+         lambda t: t.replace("| 2026-12-01 | 2026-12-02 | settled | ADR (OTC:TMVWY) |",
+                             "| 2026-12-01 | 2026-12-02 | ADR (OTC:TMVWY) |"),
+         "a 2026-12-02 settlement board lost its `settle` column"),
+        ("C-dec02-settle-stale-session",
+         lambda t: t.replace("| yahoo_chart_daily | 2026-12-01 | 2026-12-02 | settled | none |",
+                             "| yahoo_chart_daily | 2026-11-30 | 2026-12-01 | settled | none |"),
+         "a 2026-12-02 settlement row reports a session one day stale"),
+    ]
+    tmpdir = tempfile.mkdtemp()
+    try:
+        for name, mutate, desc in cases:
+            text = mutate(DEC02_SETTLE_ARTIFACT)
+            if text == DEC02_SETTLE_ARTIFACT:
+                bad(name, f"the mutation is a NO-OP ({desc}) - it would report a false "
+                          f"'NOT CAUGHT'")
+                continue
+            rc, out = run_checker(text, tmpdir=tmpdir)
+            if rc == 0:
+                bad(name, f"the checker ACCEPTED a broken artifact ({desc})")
+            else:
+                ok(f"{name} the checker rejects: {desc}")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def test_settlement_and_verdict_gates():
     """The new gates must bite, and the settlement shape must be enforced."""
     cases = [
@@ -1054,6 +1132,8 @@ def main():
 
     print("B3. the settlement artifact and the new gates")
     test_checker_accepts_settlement()
+    test_checker_accepts_dec02_settlement()
+    test_dec02_settlement_gates_still_bite()
     test_settlement_and_verdict_gates()
 
     print("D. the Pass B2 (US pre-market gap scan) coverage gate")
