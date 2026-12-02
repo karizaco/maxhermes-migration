@@ -178,12 +178,12 @@ def build_md(snapshot="09:22", date="2026-11-10", cron="26-agentic-pre-market-br
     L.append("")
     L.append("## 2. Gap quality — can this gap hold?")
     L.append("")
-    L.append("| Ticker | Name | Gap % | PM range | Hold % | pm %ADV | Print | Driver | Key level "
-             "| Invalidation |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|")
+    L.append("| Ticker | Name | Gap % | PM range | Hold % | pm %ADV | Print | Driver | Gap:raise "
+             "| Key level | Invalidation |")
+    L.append("|---|---|---|---|---|---|---|---|---|---|---|")
     for (t, n, px, gap, vol, adv, pavg, pc_, cap, sec, ex), drv in zip(hg + hd,
                                                                      DRIVERS[:len(hg) + len(hd)]):
-        L.append("| %s | %s | %+.2f%% | %.2f–%.2f | 90 | %.2f%% | AUCTION+holding | %s | prior "
+        L.append("| %s | %s | %+.2f%% | %.2f–%.2f | 90 | %.2f%% | AUCTION+holding | %s | n/a | prior "
                  "close %.2f | back to/below prior close %.2f |" %
                  (t, n, gap, px - 0.5, px + 0.5, pavg, drv, pc_, pc_))
     L.append("")

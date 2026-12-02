@@ -113,8 +113,20 @@ Every published row of every table (including the QUIET one-liners) carries:
 | `US tradeable` | `US-listed` / `US-listed (ADR)` / `US line (VENUE:TICKER)` / `ADR (VENUE:TICKER)` / `none` |
 | `Last earnings` | the date of the name's LAST report — **the bulk earnings calendar is the source of record** (the section below); the screener's field is the fallback |
 | `Move vs avg daily` | the reaction ÷ the name's own mean absolute daily move over its last 20 completed sessions (`n/a` when it cannot be derived) |
+| `Move vs guidance change` | the reaction ÷ the **size of the guidance change** that caused it - the % change in the guided metric, so the reader can see whether the move is a repricing of cash flows or a re-rating of the story (`n/a` when the name was not moved by a guidance change) |
 | `Settle` | `live` or `settled` — **on every foreign row** (EU/UK, AU, APAC/Gulf) |
 
+`Move vs guidance change` is the SECOND half of that read, and the one that is 
+missing from the fleet. `Move vs avg daily` asks how big the move is against the 
+name own daily volatility; this asks how big the move is against the change in the 
+FUNDAMENTALS that caused it. Measured 2026-12-02: GTLB moved +27% on a Q3 FY27 
+beat-and-raise whose FY27 revenue guidance raise was **+2.30%** - so the move was 
+**11.7x** the guidance change, and it gave back **87% of the move within the hour**. 
+A reaction that large relative to the news is a **RE-RATING** of the story, and 
+re-ratings are what fade. **It is a descriptor, not a filter**: no name is dropped, 
+de-ranked or excluded for a high ratio, and `n/a` means the name was not moved by a 
+guidance change - not a zero. The arithmetic is shared with the other routines 
+(`gap_fundamentals.py`), so the number cannot drift between them.
 `Move vs avg daily` is the point of the actionable layer: a −27% move in a name
 that averages ±3% is a different event from a −8% move in a name that averages
 ±7%. `US tradeable` is what makes a foreign row actionable: a Euronext or

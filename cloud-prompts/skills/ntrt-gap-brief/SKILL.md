@@ -253,9 +253,22 @@ five; that is the failure this rule exists to prevent.
   follow in the same or the next line. **No catalyst lookup is required for these names** —
   they are explicitly unchecked, and they are NOT part of the §8 asymmetry universe.
 - **The catalyst rides in the row.** One table, columns:
-  `Ticker | Gap % | PM print | Prev close | % of 30d ADV | Mkt cap | Why`. The `Why` cell is
+  `Ticker | Gap % | PM print | Prev close | % of 30d ADV | Mkt cap | Gap:raise | Why`. The `Why` cell is
   **one line, ≤ 200 characters**, naming the trigger and the number that matters. Do not write
   an essay in a table cell — a cell that wraps to four lines destroys the table.
+- **`Gap:raise` — the gap measured against the size of the GUIDANCE CHANGE that caused it.**
+  Measured 2026-12-02: the ntrt brief called GTLB *"the one name that matters"* at
+  **+26.1%** on a Q3 FY27 beat-and-raise, and it gave back **87% of the gap within the
+  first hour**. The brief could see the gap and the catalyst, but not that the gap was
+  **11.7x** the size of the guidance change that caused it (+26.93% gap against a +2.30%
+  FY27 revenue raise). A gap many times the change in the fundamentals is a **RE-RATING**
+  of the story rather than a repricing of cash flows, and re-ratings are what fade.
+  The cell carries the ratio with its denominator named (`11.7x revenue`), and a ratio
+  above the band carries a `RE-RATING` marker so the eye catches it.
+  **It is a descriptor, not a filter: a name is never dropped, de-ranked or excluded for a
+  high ratio.** `n/a` means no guidance change was sourced for that name — **not** a zero.
+  The arithmetic is shared with the other routines (`gap_fundamentals.py`), so the number
+  cannot drift between them.
 - **Do not add a separate `## Catalysts` section.** The catalyst is the last column of the
   table above. A second prose pass over the same names is the duplication this rule bans.
 - **Look the catalyst up for every published name — the actionable set AND the wider screen.**

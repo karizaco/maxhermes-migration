@@ -73,6 +73,20 @@ dg = _load(DG_PATH, "dg")
 FAILURES = []
 
 
+def _col_index(board, name):
+    """The index of a column in the board table, BY NAME.
+
+    A hard-coded index silently checks the wrong cell the moment a column is
+    added - and this board gained one. Looking the column up by name is what the
+    contract means.
+    """
+    for ln in board.splitlines():
+        if ln.startswith("| Ticker |"):
+            cells = [c.strip() for c in ln.strip("|").split("|")]
+            return cells.index(name)
+    raise AssertionError("the board has no Ticker header row")
+
+
 def check(cond, msg):
     if cond:
         print(f"  ok   {msg}")
@@ -156,8 +170,9 @@ with tempfile.TemporaryDirectory() as td:
     check(bool(undated_row), "the undated catalyst appears in the table")
     if undated_row:
         cells = [c.strip() for c in undated_row[0].strip("|").split("|")]
-        check(cells[4] == "\u2014",
-              f"the undated catalyst shows an em-dash, not a clock (got {cells[4]!r})")
+        wb = _col_index(board, "When it broke")
+        check(cells[wb] == "\u2014",
+              f"the undated catalyst shows an em-dash, not a clock (got {cells[wb]!r})")
 
     # 3. The board must agree with the tape it was rendered from.
     print("\n3. the board agrees with the tape")
@@ -420,10 +435,11 @@ with tempfile.TemporaryDirectory() as td4:
     check(bool(frtt_line), "the date-only row is published")
     if frtt_line:
         cells = [c.strip() for c in frtt_line.strip().strip("|").split("|")]
-        check(cells[4] == "2026-11-17",
+        wb = _col_index(board, "When it broke")
+        check(cells[wb] == "2026-11-17",
               f"the date-only catalyst shows the DATE in 'When it broke' "
-              f"(got {cells[4]!r})")
-        check(cells[4] != "00:00:00",
+              f"(got {cells[wb]!r})")
+        check(cells[wb] != "00:00:00",
               "the date-only catalyst is not printed as a bare clock time")
     check("preopen-dates-v1" in date_board,
           "the board carries the date contract marker")
@@ -449,7 +465,8 @@ with tempfile.TemporaryDirectory() as td4:
         mutated_cell = ""
         if mutated_line:
             mutated_cell = [c.strip() for c in
-                            mutated_line.strip().strip("|").split("|")][4]
+                            mutated_line.strip().strip("|").split("|")][
+                                _col_index(board, "When it broke")]
         check(mutated_cell == "00:00:00",
               "the mutation DOES reproduce the defect (the guard has something to bite)")
         check(mutated_cell != "2026-11-17",

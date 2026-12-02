@@ -1,6 +1,6 @@
 # Cloud Mavis cron: preopen-catalyst-capture (cron #92)
 
-PROCEDURE_VERSION: 2026-11-30.1
+PROCEDURE_VERSION: 2026-12-02.1
 
 Captures the pre-open **catalyst tape**: for each US stock materially moving pre-market or at the
 open, record WHO / WHAT / WHEN, with ground-truth prices. Cron #17 (`us-stocks-in-play`,
@@ -192,7 +192,7 @@ for U in \
   # budget, and a provider failure keeps its REASON. Measured 2026-11-30 08:30 ET: the
   # article feed failed on 15 of the 20 pool names with ONE identical error string, and
   # the capture could not say why - because it kept only a count.
-  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-12-02.1' "$S.tmp" 2>/dev/null \
+  if grep -q 'CAPTURE_SCRIPT_VERSION: 2026-12-02.2' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_SLOT_ANCHOR_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_ANCHOR_GUARD_V1' "$S.tmp" 2>/dev/null \
      && grep -q 'CAPTURE_ANCHOR_ROLL_V1' "$S.tmp" 2>/dev/null \
@@ -214,7 +214,7 @@ for U in \
   else
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$D.tmp" "$U" 2>/dev/null
   fi
-  # PREOPEN_DIGEST_V2 is the version that renders the COVERAGE line and the
+  # PREOPEN_DIGEST_V3 is the version that renders the COVERAGE line and the
   # DEGRADED banner. A V1 renderer would pass a V1 grep and publish a board with no
   # coverage on it - the silent failure this version exists to stop - so the ladder
   # demands V2.
@@ -241,7 +241,7 @@ for U in \
   # the board's ANCHOR line, which names the state the capture was in. A tape taken
   # AFTER the open is not the same artifact as one taken before it, and a board that
   # does not say which it is is a silent context change.
-  if grep -q 'PREOPEN_DIGEST_V2' "$D.tmp" 2>/dev/null \
+  if grep -q 'PREOPEN_DIGEST_V3' "$D.tmp" 2>/dev/null \
      && grep -q 'PREOPEN_MOVER_COVERAGE_V1' "$D.tmp" 2>/dev/null \
      && grep -q 'PREOPEN_EDGAR_V1' "$D.tmp" 2>/dev/null \
      && grep -q 'PREOPEN_SIZE_SPLIT_V1' "$D.tmp" 2>/dev/null \
@@ -350,7 +350,7 @@ for U in \
   # the capture was in (`aligned` before the open, `rolled` after it) and carries the
   # scanner's published close beside its anchor, so a tape written after the open is
   # checked against evidence instead of being refused.
-  if grep -q 'CHECKER_VERSION: 2026-11-30.1' "$K.tmp" 2>/dev/null; then
+  if grep -q 'CHECKER_VERSION: 2026-12-02.1' "$K.tmp" 2>/dev/null; then
     mv -f "$K.tmp" "$K"; break
   fi
   rm -f "$K.tmp"

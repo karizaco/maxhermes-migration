@@ -131,6 +131,42 @@ It writes `/workspace/earnings/<date>-reactions-settled.md` and prints the settl
 **Give it a generous timeout** (at least 560s) — it cross-checks every published row against
 Yahoo. It takes ~2-4 minutes: the US, ASX and APAC/Gulf passes are skipped in this mode.
 
+**THE US GAP PATH IS SETTLED HERE (2026-12-02).** This slot publishes no US rows because
+the US cash session is OPEN at 12:15 ET - and that reason is correct for a CLOSE. But it
+left the fleet with **no routine that measures how much of a US pre-market gap survived**,
+which is exactly the read that was missing when GTLB gapped +26.9% on a Q3 FY27
+beat-and-raise, was published as a live setup by three routines, and gave back **87% of
+the gap within the hour**.
+
+**So this slot now publishes the US gap PATH - not a US close.** A path is a sequence of
+measured points (the open, the 10:00 / 12:00 marks, and the last print before the bell) and
+it is not a settle, so the "no US rows" rule is not violated: nothing here is labelled a
+close, and no US price is published as one.
+
+- Compute it with the shared helper, which rebuilds the intraday path from 5-minute bars:
+
+```bash
+python3 /workspace/preopen_feed.py merge --date <YYYY-MM-DD> --symbols <A,B,C>
+```
+
+  It publishes, per name, the **premarket % / 09:30 % / 10:00 % / 12:00 % / now %** path, a
+  **verdict** (`reverse` | `faded` | `held` | `no_move`) and - new on 2026-12-02 - the
+  **give-back %**: how much of the opening move is gone, as a continuous number beside the
+  binary verdict. The verdict asks "did half survive?", which cannot tell "holding" from
+  "fading slowly"; the give-back is the trajectory. Measured 2026-12-02, GTLB had **36.8%**
+  of its gap given back at 09:50 while the verdict still read `held`.
+- **Publish the give-back for every US name the morning scan covered**, in a
+  **`## US gap path` section** of the settlement artifact, with the ticker, the open %, the
+  path marks, the give-back %, and the verdict. It is a DESCRIPTOR: no name is dropped or
+  re-ranked for a high give-back, and a name whose give-back is material is marked
+  **fading in progress**.
+- **The bell is the decision point.** The question is whether the gap **held into the bell**,
+  so the path must be recomputed at the **16:00 close** from the same 5-minute series - take
+  the last bar at or before 16:00 as the bell. A 12:15 read is a mid-session snapshot and
+  must be labelled as one, never as the settled outcome.
+- **The give-back is not a filter either.** A name that faded out of the US session may still
+  be the morning move worth reviewing, so it stays published with its give-back; the reader
+  sees the trajectory and decides.
 **No catalyst research happens in this slot.** The settlement artifact reuses the morning's
 catalyst file (`/workspace/catalog/catalysts/<date>.md`), which the 08:00 ET run already filled in.
 Do **not** run web searches here, and do **not** rewrite the catalog file.

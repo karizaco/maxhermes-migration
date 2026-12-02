@@ -2,7 +2,7 @@
 """
 open_0950_pull.py — cron #17 `us-stocks-in-play`, OPEN slot: the 09:50 ET pull.
 
-CAPABILITY MARKER: OPEN_0950_PULL_V3
+CAPABILITY MARKER: OPEN_0950_PULL_V4
 
 WHY THIS EXISTS
 ---------------
@@ -125,7 +125,7 @@ import urllib.request
 import zlib
 from datetime import datetime, timedelta, timezone
 
-CAPABILITY_MARKER = "OPEN_0950_PULL_V3"
+CAPABILITY_MARKER = "OPEN_0950_PULL_V4"
 
 # --- published constants ----------------------------------------------------
 PACE_CONSTANT = 0.125
@@ -196,6 +196,77 @@ def verdict(open_pct, now_pct):
     if abs(now_pct - open_pct) >= abs(open_pct) * (1 - HELD_RATIO):
         return "faded"
     return "held"
+
+
+# ---- THE CONTINUOUS FADE MEASURE (2026-12-02) ------------------------------
+# The binary verdict above asks "did half survive?". That cannot tell "holding"
+# from "fading slowly", and on 2026-12-02 it cost the fleet a name: GTLB opened
+# +22.66% and was +14.33% at 09:50 - 36.8% of the gap gone - while the verdict
+# still read "held", so the open board published it in Tier A and it finished
+# +4.16% (81.6% gone).
+#
+# The fix is ADDITIVE: publish the give-back PERCENT beside the verdict, so a
+# reader sees "held (36.8% given back)" and can read the trajectory. The verdict
+# itself is NOT changed - it stays the same closed vocabulary, and no name is
+# dropped or demoted for it. It is a DESCRIPTOR, like the print flags.
+#
+# The arithmetic lives in ONE place (_shared/gap_fundamentals.py) so the routines
+# that need it cannot drift. This engine is fetched standalone, so it loads the
+# helper from disk and falls back to the identical local definition if the
+# helper was not fetched - the measure must never be missing from a board.
+GAP_FUNDAMENTALS_MARKER = "GAP_FUNDAMENTALS_V1"
+
+
+def _load_gap_fundamentals():
+    """Import the shared helper from the usual places, or None."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "gap_fundamentals.py"),
+                 "/workspace/gap_fundamentals.py",
+                 "/workspace/_shared/gap_fundamentals.py"):
+        if not os.path.exists(cand):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("gap_fundamentals", cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if getattr(mod, "GAP_FUNDAMENTALS_V1", None) == GAP_FUNDAMENTALS_MARKER:
+                return mod
+        except Exception:
+            continue
+    return None
+
+
+_GF = _load_gap_fundamentals()
+
+
+def gap_given_back_pct(open_pct, now_pct):
+    """How much of the opening move is gone, in %.
+
+    Delegates to the shared helper so the number is identical in every routine.
+    The local fallback is the same arithmetic - it exists so a board is never
+    missing the measure because a fetch failed, not so the number can differ.
+    """
+    if _GF is not None:
+        return _GF.gap_given_back_pct(open_pct, now_pct)
+    o, n = open_pct, now_pct
+    if o is None or n is None or o == 0:
+        return None
+    if o * n < 0:
+        return 100.0
+    if abs(n) >= abs(o):
+        return 0.0
+    return (abs(o) - abs(n)) / abs(o) * 100.0
+
+
+def fading_in_progress(given_back_pct):
+    """True when a gap that still reads "held" is fading in progress."""
+    if _GF is not None:
+        return _GF.fading_in_progress(given_back_pct)
+    g = given_back_pct
+    if g is None:
+        return False
+    return g > 25.0
 
 
 def classify_body(body: str):
@@ -406,6 +477,8 @@ def build_record(sym: str, res: dict, date: str, prior: str) -> dict:
     rec["chg_pct_0950"] = (px / pc - 1.0) * 100.0
     rec["gap_pct"] = ((open930 / pc - 1.0) * 100.0) if open930 else None
     rec["gap_verdict"] = verdict(rec["gap_pct"], rec["chg_pct_0950"])
+    rec["gap_given_back_pct"] = gap_given_back_pct(rec["gap_pct"], rec["chg_pct_0950"])
+    rec["gap_fading_in_progress"] = fading_in_progress(rec["gap_given_back_pct"])
     rec["status"] = "OK"
     return rec
 
@@ -808,6 +881,8 @@ def rebase_on_official(records, published, avg10):
             rec["chg_pct_0950"] = (rec["close_0950"] / pc - 1.0) * 100.0
             rec["gap_pct"] = ((rec["open_0930"] / pc - 1.0) * 100.0) if rec.get("open_0930") else None
             rec["gap_verdict"] = verdict(rec["gap_pct"], rec["chg_pct_0950"])
+            rec["gap_given_back_pct"] = gap_given_back_pct(rec["gap_pct"], rec["chg_pct_0950"])
+            rec["gap_fading_in_progress"] = fading_in_progress(rec["gap_given_back_pct"])
         chg = rec.get("chg_pct_0950")
         gap = rec.get("gap_pct")
         if not (chg is not None and (abs(chg) >= 3 or (gap is not None and abs(gap) >= 3))):

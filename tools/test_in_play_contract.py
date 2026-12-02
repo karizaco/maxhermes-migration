@@ -48,7 +48,7 @@ def _load(path, name):
 
 ck = _load(CK_PATH, "ck")
 
-CONTRACT = "in-play-artifact-v4"
+CONTRACT = "in-play-artifact-v5"
 # The legacy markers are still honoured: a board written before 2026-11-15 is checked
 # against the rules in force when it was written (grandfathered), so a historical
 # artifact is never failed for a rule that post-dates it. v2 is the version the
@@ -225,46 +225,47 @@ def render_csv():
     header = ["ticker", "name", "tier", "close_0950", "chg_pct_0950", "gap_pct",
               "open_gap_pct", "session_vol_to_0950", "vol_basis_factor", "avg_vol_10d",
               "pace", "pace_basis", "session_dollar_vol_0950", "market_cap",
-              "gap_verdict_20min", "chg_pct_at_run_time", "catalyst", "catalyst_materiality",
+              "gap_verdict_20min", "gap_given_back_pct", "chg_pct_at_run_time",
+              "catalyst", "catalyst_materiality",
               "price_source", "has_catalyst_timestamp", "reason_without_timestamp"]
     # pace = (session_vol / avg_vol_10d) / 0.125  — exactly, so the checker reconciles it
     rows = [
         ["ABC", "Alpha Inc", "A", 43.90, 6.40, 5.10, 5.10, 13900000, 0.8912, 27053867.85,
          4.1146, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         610230000.0, 806387935966.31, "held", 7.10, "Q3 beat, guidance raised", "A",
+         610230000.0, 806387935966.31, "held", "0.0", 7.10, "Q3 beat, guidance raised", "A",
          "yahoo_chart_5m_0950ET", "no", "Q3 beat, guidance raised"],
         ["DEF", "Delta Co", "A", 86.10, -1.10, -2.00, -2.00, 12500000, 0.8912, 27053867.85,
          3.7008, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         540225000.0, 806387935966.31, "held", -1.40, "no same-session catalyst found", "S",
+         540225000.0, 806387935966.31, "held", "45.0", -1.40, "no same-session catalyst found", "S",
          "yahoo_chart_5m_0950ET", "no", "no same-session catalyst found"],
         ["GHI", "Gamma Ltd", "SOFT_A", 13.02, 5.00, 4.00, 4.00, 4000000, 0.8912, 27053867.85,
          1.1826, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         52080000.0, 806387935966.31, "held", 5.20, "guidance reiterated", "S",
+         52080000.0, 806387935966.31, "held", "0.0", 5.20, "guidance reiterated", "S",
          "yahoo_chart_5m_0950ET", "yes", "guidance reiterated"],
         ["JKL", "Jota Inc", "TECH_WATCH", 22.10, 2.00, 1.00, 1.00, 9000000, 0.8912, 27053867.85,
          2.6617, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         198900000.0, 806387935966.31, "held", 2.30, "no catalyst", "T",
+         198900000.0, 806387935966.31, "held", "0.0", 2.30, "no catalyst", "T",
          "yahoo_chart_5m_0950ET", "no", "no catalyst"],
         ["MNO", "Mu Inc", "B", 15.40, 7.10, 2.00, 2.00, 12000000, 0.8912, 27053867.85,
          3.5483, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         184800000.0, 806387935966.31, "held", 3.30, "no catalyst", "B",
+         184800000.0, 806387935966.31, "held", "0.0", 3.30, "no catalyst", "B",
          "yahoo_chart_5m_0950ET", "no", "no catalyst"],
         ["PQR", "Pi Ltd", "C", 9.80, 9.00, 8.00, 8.00, 6000000, 0.8912, 27053867.85,
          1.7743, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         58800000.0, 806387935966.31, "held", 9.40, "merger spread widening", "T",
+         58800000.0, 806387935966.31, "held", "0.0", 9.40, "merger spread widening", "T",
          "yahoo_chart_5m_0950ET", "no", "merger spread widening"],
         # STU is the measured 2026-11-13 case: a big gap on a SMALL dollar footprint.
         # It is in the CSV, it is NOT in the turnover-ranked TECH_WATCH table, and the
         # Gap leaders table is what publishes it.
         ["STU", "Sigma Ltd", "TECH_WATCH", 6.58, 23.22, 18.91, 18.91, 350048, 0.8616, 192745.06,
          14.5301, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         2303320.20, 654106599.62, "held", 23.22, "Q3 print and an 8-K on a minority investment", "material",
+         2303320.20, 654106599.62, "held", "0.0", 23.22, "Q3 print and an 8-K on a minority investment", "material",
          "yahoo_chart_5m_0950ET", "yes", "Q3 print and an 8-K on a minority investment"],
         # VWX gapped +12% and gave it back: its MOVE is under 5%, so the move-ranked
         # Tier B rule never takes it, and the turnover table never will.
         ["VWX", "Vex Inc", "B", 9.40, -1.10, 12.00, 12.00, 8000000, 0.8912, 27053867.85,
          2.3655, f"pace = (session vol to 09:50 / trailing-10 full-session avg) / {ck.PACE_CONSTANT}",
-         75200000.0, 806387935966.31, "faded", -1.10, "no same-session catalyst located", "B",
+         75200000.0, 806387935966.31, "faded", "100.0", -1.10, "no same-session catalyst located", "B",
          "yahoo_chart_5m_0950ET", "no", "no same-session catalyst located"],
     ]
     return header, rows
@@ -489,6 +490,33 @@ def mutate_csv(csv_text, fn):
 # ---------------------------------------------------------------------------
 # the mutations: each one MUST be caught, and each one MUST actually land
 # ---------------------------------------------------------------------------
+
+def mut_csv_drops_given_back(md, csv_text):
+    """The candidates CSV loses the give-back column.
+
+    The give-back is the CONTINUOUS fade measure beside the binary verdict
+    (2026-12-02). It is ADDITIVE - it never changes a tier and never drops a row -
+    but a board that omits it cannot tell "holding" from "fading slowly", which is
+    exactly the read that cost the fleet GTLB. So the column must be there.
+    """
+    def _fn(header, body):
+        if "gap_given_back_pct" not in header:
+            return header, body
+        i = header.index("gap_given_back_pct")
+        new_header = [h for j, h in enumerate(header) if j != i]
+        new_body = []
+        for r in body:
+            rr = list(r)
+            rr.pop(i)
+            new_body.append(rr)
+        return new_header, new_body
+
+    out = mutate_csv(csv_text, _fn)
+    if out is None:
+        return None
+    return md, out, lambda a, b: "gap_given_back_pct" not in b
+
+
 def mut_no_watch_block(md, csv_text):
     res = mutate(md, csv_text,
                  r"## What to watch at the open.*?(?=## Tier A)", "")
@@ -655,7 +683,7 @@ def mut_no_tier_count(md, csv_text):
 
 
 def mut_stale_contract_marker(md, csv_text):
-    res = mutate(md, csv_text, r"in-play-artifact-v4", "in-play-artifact-v0")
+    res = mutate(md, csv_text, r"in-play-artifact-v5", "in-play-artifact-v0")
     if res is None:
         return None
     m_md, m_csv = res
@@ -879,6 +907,8 @@ MUTATIONS = [
      mut_no_ntrt_source_named),
     ("the candidates CSV drops the gap_pct column the Gap leaders rule needs",
      mut_csv_drops_gap_pct),
+    ("the candidates CSV drops the gap give-back column",
+     mut_csv_drops_given_back),
     ("the Gap leaders table publishes a name that is not the rule's selection",
      mut_gap_leaders_wrong_selection),
     ("the Gap leaders table drops a qualifying name", mut_gap_leaders_missing_row),

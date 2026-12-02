@@ -372,6 +372,42 @@ def main():
     rc, out = _run_checker(md_f, csv_path, reply)
     expect("a missing contract marker is caught", rc == 1, out[-400:])
 
+    # (g) the market ladder drops the PM %ADV column (2026-12-02)
+    #     TradingView premarket_volume undercounts the consolidated tape, so the
+    #     share of the name own 30-day average is the comparable measure.
+    LADDER = chr(10).join([
+        '## Market ladder - the day pre-market gaps',
+        '',
+        '| Ticker | Gap % | PM volume | PM %ADV | Mkt cap ($M) | Driver | Gap:raise | Catalyst |',
+        '|---|---|---|---|---|---|---|---|',
+        '| **GTLB** | +26.78% | 285,932 | 6.88% | 7,926 | IDIOSYNCRATIC | 11.7x revenue | Q3 beat |',
+        '',
+    ])
+    md_g = tmp / 'ladder.md'
+    text = md.read_text(encoding='utf-8')
+    head, sep, tail = text.partition('## Focus scan')
+    md_g.write_text(head + LADDER + chr(10) + chr(10) + sep + tail, encoding='utf-8')
+    rc, out = _run_checker(md_g, csv_path, reply)
+    expect('a ladder WITH the PM %ADV and Gap:raise columns passes', rc == 0, out[-400:])
+
+    # now drop the PM %ADV column and the checker must catch it
+    md_g2 = tmp / 'ladder_no_adv.md'
+    text = md_g.read_text(encoding='utf-8')
+    text = text.replace(' | PM %ADV |', ' |')
+    text = text.replace('| Ticker | Gap % | PM volume | | Mkt cap', '| Ticker | Gap % | PM volume | Mkt cap')
+    md_g2.write_text(text, encoding='utf-8')
+    rc, out = _run_checker(md_g2, csv_path, reply)
+    expect('a ladder missing the PM %ADV column is caught', rc == 1, out[-400:])
+
+    # and drop the Gap:raise column
+    md_g3 = tmp / 'ladder_no_raise.md'
+    text = md_g.read_text(encoding='utf-8')
+    text = text.replace(' | Gap:raise |', ' |')
+    text = text.replace('| Driver | | Catalyst |', '| Driver | Catalyst |')
+    md_g3.write_text(text, encoding='utf-8')
+    rc, out = _run_checker(md_g3, csv_path, reply)
+    expect('a ladder missing the Gap:raise column is caught', rc == 1, out[-400:])
+
     print()
     if failures:
         print("TEST FAILED — %d problem(s):" % len(failures))

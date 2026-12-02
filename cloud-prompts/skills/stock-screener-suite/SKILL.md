@@ -2107,8 +2107,8 @@ So there are now TWO engines and **one owner per output file**:
 
 | engine | marker | owns |
 |---|---|---|
-| `scripts/premarket_pull.py` | `premarket-pull-v2` | the NUMBERS: `_premarket-pull.json` (full per-symbol provenance), `premarket-pull.md` (helper table), the market ladder, the driver classes |
-| `scripts/render_premarket_artifact.py` | `premarket-render-v2` | the CONTRACT FILES: `pre-market-gapper.md` and `pre-market-gapper.csv` |
+| `scripts/premarket_pull.py` | `premarket-pull-v3` | the NUMBERS: `_premarket-pull.json` (full per-symbol provenance), `premarket-pull.md` (helper table), the market ladder, the driver classes |
+| `scripts/render_premarket_artifact.py` | `premarket-render-v3` | the CONTRACT FILES: `pre-market-gapper.md` and `pre-market-gapper.csv` |
 
 **Never hand-write `pre-market-gapper.md`.** If the renderer is unavailable there is NO
 artifact — the same rule the pull has always had.
@@ -2125,12 +2125,12 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/cloud-prompts/skills/stock-screener-suite/scripts/premarket_pull.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$S.tmp" "$U" 2>/dev/null
-  if [ -s "$S.tmp" ] && grep -q 'premarket-pull-v2' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -q 'premarket-pull-v3' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'premarket-pull-v2' "$S"; then
+if [ ! -s "$S" ] || ! grep -q 'premarket-pull-v3' "$S"; then
   echo "premarket_pull.py: UNAVAILABLE (no copy carrying the current contract)"
   echo "no artifact; no push"
   exit 1
@@ -2143,12 +2143,12 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/cloud-prompts/skills/stock-screener-suite/scripts/render_premarket_artifact.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$R.tmp" "$U" 2>/dev/null
-  if [ -s "$R.tmp" ] && grep -q 'premarket-render-v2' "$R.tmp" 2>/dev/null; then
+  if [ -s "$R.tmp" ] && grep -q 'premarket-render-v3' "$R.tmp" 2>/dev/null; then
     mv -f "$R.tmp" "$R"; break
   fi
   rm -f "$R.tmp"
 done
-if [ ! -s "$R" ] || ! grep -q 'premarket-render-v2' "$R"; then
+if [ ! -s "$R" ] || ! grep -q 'premarket-render-v3' "$R"; then
   echo "render_premarket_artifact.py: UNAVAILABLE - there is no artifact, because the contract"
   echo "markdown is engine-owned. Never hand-write it."
   exit 1
@@ -2264,7 +2264,7 @@ Two files, same directory: `daily-screens/<date>/pre-market-gapper.md` and
 **The marker line** — the first line of the markdown, or within the first 10:
 
 ```
-_contract: premarket-artifact-v6 · flagged: N · scanned: M · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · reference close: <source> · pull: premarket-pull-v2 · renderer: premarket-render-v2_
+_contract: premarket-artifact-v7 · flagged: N · scanned: M · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · reference close: <source> · pull: premarket-pull-v3 · renderer: premarket-render-v3_
 ```
 
 `flagged` and `scanned` MUST match the CSV. The checker asserts both, and it asserts that the
@@ -2492,7 +2492,30 @@ Do not eyeball these things; the 2026-11-03 artifact looked fine and failed them
 - **Do not call a TradingView `earnings_release_date` a catalyst.** It is a candidate; a
   catalyst is `confirmed` only when the issuer or the wire says so.
 
-#### 6.13 PUBLISHING MORE THAN THE FLAG — the five additions (v6)
+#### 6.12a THE LADDER TWO DESCRIPTORS (2026-12-02)
+
+The market ladder is the artifact PRIMARY table, and on 2026-12-02 its row 1 was
+**GTLB at +26.78%** - a Q3 FY27 beat-and-raise that gave back **87% of the gap within
+the first hour**. The ladder could see the gap and the catalyst, but not the one
+number that decides the trade: **how big the gap was next to the size of the guidance
+change that caused it**. So the ladder now publishes two more descriptors. **Both are
+descriptors: no row is dropped, de-ranked or excluded for either.**
+
+| Column | What it is |
+|---|---|
+| `PM %ADV` | the pre-market print as a share of the name own 30-day average volume. TradingView `premarket_volume` **undercounts the consolidated tape** (measured 2026-12-02: GTLB read **285,932** on the scanner against **819,315** on the Nasdaq tape), so the absolute volume flatters a thin print; the share of the name own average is the comparable measure, and it costs **no extra request** - the average comes from the same scanner scan |
+| `Gap:raise` | the gap measured against the **size of the guidance change** that caused it, with the denominator named (`11.7x revenue`). A gap many times the change in the fundamentals is a **RE-RATING** of the story rather than a repricing of cash flows, and re-ratings are what fade. Above the band it carries a `RE-RATING` marker so the eye catches it. `n/a` means the run sourced no guidance change for that name - **not** a zero |
+
+**The delta comes from the agent context file**, which is the only place the issuer
+release and the PRIOR guide are read together. The agent supplies the two guided
+midpoints - `guidance_prior` and `guidance_new` - in each catalyst entry, and the
+**ratio is derived** from them, so it is never typed by hand and the ladder and the
+context file can never disagree.
+
+The arithmetic is shared with the other routines (`_shared/gap_fundamentals.py`), so
+the number cannot drift between them.
+
+### 6.13 PUBLISHING MORE THAN THE FLAG — the five additions (v6)
 
 **From 2026-11-13 addition 4 (the event book) is no longer an appendix — it is the PRIMARY
 table** (6.7), because the Focus book structurally cannot contain the day's gappers. The

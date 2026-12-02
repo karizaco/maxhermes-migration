@@ -100,9 +100,9 @@ def render(records, tmp):
     out = os.path.join(tmp, "out")
     os.makedirs(out, exist_ok=True)
     pull = {
-        "contract": "premarket-artifact-v6",
-        "pull_marker": "premarket-pull-v2",
-        "render_marker": "premarket-render-v2",
+        "contract": "premarket-artifact-v7",
+        "pull_marker": "premarket-pull-v3",
+        "render_marker": "premarket-render-v3",
         "gap_trigger": 4.0,
         "volume_floor": 50000,
         "min_executed_shares": 25,
@@ -115,11 +115,11 @@ def render(records, tmp):
         "catalysts": {},
         "records": {r["ticker"]: r for r in records},
         "driver_classes": {},
-        "marker_line": ("_contract: premarket-artifact-v6 · flagged: 0 · scanned: "
+        "marker_line": ("_contract: premarket-artifact-v7 · flagged: 0 · scanned: "
                         + str(len(records))
                         + " · gate: |gap|>=4.0% and pm_volume>=50,000 and exec_shares>=25 · "
-                        "reference close: focus.csv · pull: premarket-pull-v2 · "
-                        "renderer: premarket-render-v2_"),
+                        "reference close: focus.csv · pull: premarket-pull-v3 · "
+                        "renderer: premarket-render-v3_"),
     }
     manifest = {
         "universe_date": "2026-11-17",

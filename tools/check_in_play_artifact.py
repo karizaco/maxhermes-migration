@@ -29,13 +29,26 @@ import os
 import re
 import sys
 
-CONTRACT_VERSION = "in-play-artifact-v4"
-# v1 and v2 boards are GRANDFATHERED: they are checked against the rules that were in
-# force when they were written. A checker that fails a historical board for a rule that
-# post-dates it is a false alarm, and the fleet's auditors treat those as findings — so
-# the marker decides which rule set applies.
+CONTRACT_VERSION = "in-play-artifact-v5"
+# A board published under an OLDER contract is GRANDFATHERED: it is checked against the
+# rules that were in force when it was written. A checker that fails a historical board
+# for a rule that post-dates it is a false alarm, and the fleet's auditors treat those as
+# findings — so the marker decides which rule set applies.
 LEGACY_CONTRACT_VERSIONS = ("in-play-artifact-v1", "in-play-artifact-v2",
-                            "in-play-artifact-v3")
+                            "in-play-artifact-v3", "in-play-artifact-v4")
+
+
+def ver_at_least(ver, target):
+    """'in-play-artifact-v4' >= 'in-play-artifact-v3' -> True.
+
+    The rules apply MONOTONE: a rule applies from the version that introduced it
+    ONWARDS. A marker bump must never silently DROP a rule from a board that was
+    already carrying it — that is how a bump turns into damage.
+    """
+    def n(v):
+        m = re.search(r"v(\d+)$", str(v or ""))
+        return int(m.group(1)) if m else 0
+    return n(ver) >= n(target)
 # The Tier B publication rule that v2 introduces.
 TIER_B_MAX_ROWS = 10
 TIER_B_MIN_MOVE_PCT = 5.0
@@ -51,6 +64,19 @@ GAP_LEADERS_MIN_GAP_PCT = 5.0
 # measures. The slot selects the floors, the pace/RVol label, the delta source and
 # the required sections.
 SLOTS = ("open", "preclose")
+
+# The v5 columns (2026-12-02): the CONTINUOUS fade measure beside the binary verdict.
+# It applies from v5 ONWARDS — a board published under v4 (or earlier) predates it
+# and is grandfathered against it. The measure is ADDITIVE: it never changes a tier and
+# never drops a row — the verdict still reads held/faded/reverse, and the give-back
+# tells the reader how fast the gap is going. Measured 2026-12-02: GTLB was +14.33% on a
+# +22.66% open - 36.8% given back - while the verdict still read held.
+V5_CSV_COLS = {
+    "open": [
+        ("gap_given_back_pct", "gap_given_back"),
+    ],
+    "preclose": [],
+}
 
 # --- the pace constant (measured 2026-11-05, 480 symbol-sessions) ---------------
 # Published in the skill spec; keep the two in sync.
@@ -377,20 +403,26 @@ def check_md(path, slot, csv_rows=None):
     front = "\n".join(lines[:next((i for i, ln in enumerate(lines)
                                    if ln.startswith("## ")), len(lines))])
 
-    # which contract the board was built against (the marker decides the rule set)
-    contract_v2 = False          # the Tier B publication rule applies (v2 and v3)
-    contract_current = False     # the rules in force today (v3)
+    # which contract the board was built against (the marker decides the rule set).
+    # The rules apply MONOTONE: contract_v2 = the Tier B rules (v2 onwards),
+    # contract_v3 = the Gap leaders table and the ntrt source line (v3 onwards),
+    # contract_v4 = the 5-day expectation (v4 onwards). A bump must never silently
+    # DROP a rule from a board that was already carrying it.
+    contract_v2 = False
+    contract_v3 = False
+    contract_v4 = False
     for ln in raw.split("\n")[:40]:
         if "contract:" in ln.lower():
             mm = re.search(r"contract:\s*[*_`\s]*(in-play-artifact-v\d+)", ln, re.I)
             got = mm.group(1) if mm else None
-            contract_v2 = bool(got in ("in-play-artifact-v2", CONTRACT_VERSION))
-            contract_current = bool(got == CONTRACT_VERSION)
+            contract_v2 = ver_at_least(got, "in-play-artifact-v2")
+            contract_v3 = ver_at_least(got, "in-play-artifact-v3")
+            contract_v4 = ver_at_least(got, "in-play-artifact-v4")
             break
 
     # --- 1. the required sections, in order -----------------------------------
     groups = OPEN_SECTION_GROUPS if slot == "open" else PRECLOSE_SECTION_GROUPS
-    if slot == "open" and contract_current:
+    if slot == "open" and contract_v3:
         # The v3 open board carries ONE more section — `Gap leaders`, between the gap
         # annex and the bulk tiers. An older board is checked against the SHAPE it was
         # written to, so a historical v1/v2 board (which has no such section) still
@@ -422,6 +454,7 @@ def check_md(path, slot, csv_rows=None):
 
     # --- 2. the contract marker ------------------------------------------------
     ml = None
+    got = None      # a board with NO marker line must not raise NameError below
     for ln in raw.split("\n")[:40]:
         if "contract:" in ln.lower():
             ml = ln
@@ -434,7 +467,7 @@ def check_md(path, slot, csv_rows=None):
         # "**Contract:** `in-play-artifact-v1`" is as good as a bare one.
         m = re.search(r"contract:\s*[*_`\s]*(in-play-artifact-v\d+)", ml, re.I)
         got = m.group(1) if m else None
-        if got == CONTRACT_VERSION:
+        if contract_v4:
             ok(f"the artifact carries the current contract marker ({got})")
         elif got in LEGACY_CONTRACT_VERSIONS:
             ok(f"the artifact carries the LEGACY contract marker ({got}) — it is checked "
@@ -792,7 +825,7 @@ def check_md(path, slot, csv_rows=None):
         # a small dollar footprint is invisible on the board (measured 2026-11-13:
         # SBC Medical Group, +23.22% on $2.3m, in no published table; it closed
         # +37.64%). The gap-ranked view is the rule that closes the hole.
-        if slot == "open" and contract_current:
+        if slot == "open" and contract_v3:
             hit = find_section(secs, "gapleaders")
             if not hit:
                 bad("the open board has NO 'Gap leaders' table - TECH_WATCH is ranked by "
@@ -873,7 +906,7 @@ def check_md(path, slot, csv_rows=None):
     # requirement is "read it, and name it" - a board that silently skipped it
     # would still pass every other check, and the reader would never know the
     # reason was sitting in another routine's file.
-    if slot == "open" and contract_current:
+    if slot == "open" and contract_v3:
         hit = find_section(secs, "sourcehealth")
         if not hit:
             bad("the open board has NO Source health section - the catalogued "
@@ -911,14 +944,19 @@ def check_md(path, slot, csv_rows=None):
     return lines, secs
 
 
-def check_csv(path, slot):
+def check_csv(path, slot, version=None):
     print(f"[csv] {path}")
     with open(path, newline="", encoding="utf-8") as fh:
         rdr = csv.DictReader(fh)
         cols = [c.lower() for c in (rdr.fieldnames or [])]
         rows = list(rdr)
     missing = []
-    for group in REQUIRED_CSV_COLS.get(slot, REQUIRED_CSV_COLS["open"]):
+    groups = list(REQUIRED_CSV_COLS.get(slot, REQUIRED_CSV_COLS["open"]))
+    # The v5 columns (the give-back descriptor) are required from v5 ONWARDS: a board
+    # published under v4 (or earlier) predates them and is grandfathered against them.
+    if ver_at_least(version, "in-play-artifact-v5"):
+        groups += list(V5_CSV_COLS.get(slot, ()))
+    for group in groups:
         if not any(c in cols for c in group):
             missing.append(" / ".join(group))
     if missing:
@@ -1029,6 +1067,24 @@ def check_reply(path):
         bad(f"the reply does not state the pace constant ({PACE_CONSTANT})")
 
 
+def board_contract_version(md_path):
+    """The contract version the board was built against (the marker decides the rule set).
+
+    The CSV's required columns depend on it: the v5 give-back column is required from
+    v5 onwards, and a board published under an older contract is grandfathered against it.
+    """
+    try:
+        with open(md_path, encoding="utf-8") as fh:
+            raw = fh.read()
+    except Exception:
+        return None
+    for ln in raw.split("\n")[:40]:
+        if "contract:" in ln.lower():
+            m = re.search(r"contract:\s*[*_`\s]*(in-play-artifact-v\d+)", ln, re.I)
+            return m.group(1) if m else None
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--md", required=True)
@@ -1054,7 +1110,7 @@ def main():
         pass
 
     check_md(args.md, slot, _csv_rows)
-    check_csv(args.csv, slot)
+    check_csv(args.csv, slot, board_contract_version(args.md))
     if args.reply:
         if os.path.exists(args.reply):
             check_reply(args.reply)

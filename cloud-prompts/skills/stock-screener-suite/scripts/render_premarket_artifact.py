@@ -2,7 +2,7 @@
 """
 render_premarket_artifact.py — the renderer that owns the cron #08 contract files.
 
-MARKER: premarket-render-v2
+MARKER: premarket-render-v3
 
 WHY THIS EXISTS
 ---------------
@@ -73,9 +73,9 @@ from zoneinfo import ZoneInfo
 
 ET = ZoneInfo("America/New_York")
 
-CONTRACT_VERSION = "premarket-artifact-v6"
-RENDER_MARKER = "premarket-render-v2"
-PULL_MARKER = "premarket-pull-v2"
+CONTRACT_VERSION = "premarket-artifact-v7"
+RENDER_MARKER = "premarket-render-v3"
+PULL_MARKER = "premarket-pull-v3"
 
 GAP_TRIGGER_PCT = 4.0
 MIN_PM_VOLUME_SHARES = 50_000
@@ -108,6 +108,77 @@ DRIVER_CLASSES = ("CATALYST", "CRYPTO_BETA", "MARKET_BETA", "SECTOR_BETA",
 # how many market-ladder rows the markdown publishes. The FULL list stays in
 # _premarket-pull.json - the artifact is read on a phone.
 LADDER_ROWS = 25
+
+# ---- THE GAP-TO-RAISE RATIO (2026-12-02) ---------------------------------
+# Measured 2026-12-02: GTLB was the market ladder's row 1 at +26.78% on a Q3
+# FY27 beat-and-raise, and gave back 87% of the gap in the first hour. The
+# ladder could see the gap and the catalyst, but not that the gap was 11.7x the
+# size of the guidance change that caused it (+26.93% gap vs a +2.30% FY27
+# revenue raise). A gap that large relative to the news is a RE-RATING, and
+# re-ratings are what fade.
+#
+# The arithmetic lives in ONE place (_shared/gap_fundamentals.py) so the
+# routines that need it cannot drift. The renderer is fetched standalone, so it
+# loads the helper from disk and falls back to the identical local definition if
+# the helper was not fetched - the measure must never be missing from a board.
+GAP_FUNDAMENTALS_MARKER = "GAP_FUNDAMENTALS_V1"
+
+
+def _load_gap_fundamentals():
+    """Import the shared helper from the usual places, or None."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "gap_fundamentals.py"),
+                 "/workspace/gap_fundamentals.py",
+                 "/workspace/_shared/gap_fundamentals.py"):
+        if not os.path.exists(cand):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("gap_fundamentals", cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if getattr(mod, "GAP_FUNDAMENTALS_V1", None) == GAP_FUNDAMENTALS_MARKER:
+                return mod
+        except Exception:
+            continue
+    return None
+
+
+_GF = _load_gap_fundamentals()
+
+
+def _guidance_delta_pct(cat):
+    """The % change in the guided metric, from the agent's context file.
+
+    The agent read the issuer's release and the PRIOR guide, so it supplies the
+    two midpoints; the delta is derived here, never typed.
+    """
+    prior = num(cat.get("guidance_prior"))
+    new = num(cat.get("guidance_new"))
+    if prior is not None and new is not None and prior != 0:
+        return (new - prior) / abs(prior) * 100.0
+    return num(cat.get("guidance_delta_pct"))
+
+
+def gap_raise_cell(row, cat):
+    """The Gap:raise cell for a market-ladder row.
+
+    A DESCRIPTOR, never a filter: the name is published either way. A high ratio
+    is marked RE-RATING so the eye catches it; n/a means the run sourced no
+    guidance change for that name, which is not a zero.
+    """
+    delta = _guidance_delta_pct(cat or {})
+    gap = num(row.get("gap_pct"))
+    if delta is None or gap is None or delta == 0:
+        return "n/a"
+    ratio = abs(gap) / abs(delta)
+    cell = "%.1fx" % ratio
+    if _GF is not None:
+        if _GF.is_reframing(ratio):
+            cell += " RE-RATING"
+    elif ratio > 5.0:
+        cell += " RE-RATING"
+    return cell
 
 CSV_COLUMNS = [
     # the universe's own session and the denominator's session, per row
@@ -434,15 +505,25 @@ def render(pull: dict, manifest: dict, context: dict, out_dir: Path, fire_date: 
       "volume > 20,000, |gap| >= %.0f%%." % GAP_TRIGGER_PCT)
     A("")
     if ladder:
-        A("| Ticker | Gap % | PM volume | Mkt cap ($M) | Driver | Catalyst |")
-        A("|---|---|---|---|---|---|")
+        A("| Ticker | Gap % | PM volume | PM %ADV | Mkt cap ($M) | Driver | Gap:raise | Catalyst |")
+        A("|---|---|---|---|---|---|---|---|")
         for t in ladder[:LADDER_ROWS]:
             cat = catalysts.get(t.get("ticker")) or {}
-            A("| **%s** | %s | %s | %s | %s | %s |"
+            # The pre-market print as a share of the name's OWN 30-day average
+            # volume. TradingView's premarket_volume undercounts the consolidated
+            # tape (measured 2026-12-02: GTLB read 285,932 on the scanner against
+            # 819,315 on the Nasdaq tape), so the absolute number flatters a thin
+            # print. %ADV is the comparable measure and costs no extra call.
+            _pv = num(t.get("pm_volume"))
+            _adv = num(t.get("avg_volume_30d"))
+            _padv = ("%.1f%%" % (_pv / _adv * 100.0)) if (_pv is not None and _adv) else "n/a"
+            A("| **%s** | %s | %s | %s | %s | %s | %s | %s |"
               % (t.get("ticker"), pct(num(t.get("gap_pct"))),
-                 "{:,}".format(int(num(t.get("pm_volume")) or 0)),
+                 "{:,}".format(int(_pv or 0)),
+                 _padv,
                  "{:,.0f}".format((num(t.get("market_cap")) or 0) / 1e6),
                  t.get("driver_class") or cat.get("driver_class") or "—",
+                 gap_raise_cell(t, cat),
                  cat.get("note") or cat.get("source") or "no catalyst confirmed in this run"))
         if len(ladder) > LADDER_ROWS:
             A("")

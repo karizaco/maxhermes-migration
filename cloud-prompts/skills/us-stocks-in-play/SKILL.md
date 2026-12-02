@@ -334,7 +334,7 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/open_0950_pull.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
     -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$E.tmp" "$U" 2>/dev/null
-  if [ -s "$E.tmp" ] && grep -q 'OPEN_0950_PULL_V3' "$E.tmp" 2>/dev/null; then
+  if [ -s "$E.tmp" ] && grep -q 'OPEN_0950_PULL_V4' "$E.tmp" 2>/dev/null; then
     mv -f "$E.tmp" "$E"; break
   fi
   rm -f "$E.tmp"
@@ -527,6 +527,27 @@ python3 /workspace/preopen_feed.py merge --date <YYYY-MM-DD> --symbols <A,B,C>
 | `held` | the move is largely intact | a trend, not a squeeze-and-fade |
 | `no_move` | the open was inside the noise band | no gap to read; judge on the catalyst alone |
 
+**The verdict is published BESIDE the give-back, never instead of it (2026-12-02).** The
+verdict above is a CLOSED binary vocabulary and it stays exactly as it is - but it answers one
+question only: *"did half survive?"* That cannot tell **holding** from **fading slowly**, and on
+2026-12-02 that cost the fleet a name: **GTLB opened +22.66% and was +14.33% at 09:50 - 36.8% of
+the gap already gone - while the verdict still read `held`**, so this board
+published it in Tier A. It finished at +4.16%, i.e. **81.6% given back**.
+
+So every gap annex row, and every gap-leaders row, carries a **`Gap give-back %`**
+column: the percentage of the opening move that is gone at the decision time, computed by the
+shared helper `gap_fundamentals.py` (the same arithmetic the other routines use).
+
+- **It is a DESCRIPTOR, like the print flags - never a filter.** A row is NOT dropped, demoted or
+  re-tiered because of it. The verdict stays the verdict; the give-back tells the reader how
+  fast it is going.
+- A give-back **over 25%** means the row is **fading in progress**, and the artifact says so in
+  the row's reason cell ("fading: 36.8% of the opening gap is already given back"). The band
+  is `FADE_NOTICE_PCT` in `gap_fundamentals.py`; it is a
+  *description*, not a promotion.
+- The number is `n/a` when the opening gap is unknown - a row with no open has no
+  give-back, and publishing 0% there would be a fabrication.
+
 - The **catalyst feed is optional**. Without it the path and the verdict still stand — the verdict
   comes from 5-minute bars, not from the feed.
 - Feed **prices are never trusted**: >2pp disagreement with the bars or the scanner ⇒ `unverified`.
@@ -599,20 +620,22 @@ checker before you push, and fix the artifact if it fails.
 Both boards carry a marker line near the top:
 
 ```
-- **Contract:** `in-play-artifact-v4` · slot `open` · fire 2026-11-16 09:50 ET
+- **Contract:** `in-play-artifact-v5` · slot `open` · fire 2026-11-16 09:50 ET
 ```
 
 The marker tells the checker (and the next run) which contract the artifact was built
 against. A missing or stale marker means an older copy of this spec produced it — re-read
 the skill and rebuild.
 
-**`in-play-artifact-v3` (2026-11-15) adds the OPEN slot's `Gap leaders` table — the
+**`in-play-artifact-v5` (2026-12-02) publishes the CONTINUOUS fade measure beside the
+binary verdict — `gap_given_back_pct`, the percentage of the opening move already given
+back. It is a DESCRIPTOR: it never changes a tier and never drops a row. `in-play-artifact-v3` (2026-11-15) adds the OPEN slot's `Gap leaders` table — the
 gap-ranked view of the names the turnover-ranked TECH_WATCH table hides — and the ntrt gap
 brief as a catalyst source. `in-play-artifact-v2` (2026-11-13) added the Tier B publication
 rule and the count-match rule below.** A board published under `in-play-artifact-v1` or
 `in-play-artifact-v2` is GRANDFATHERED: the checker applies the rules that were in force when
 it was written, so a historical board is never failed for a rule that post-dates it. New
-boards carry v3.
+boards carry v5.
 
 #### The 5-day expectation (required, both slots)
 
@@ -633,7 +656,8 @@ moved hardest) was the worst. The audit is `docs/GATE-AUDIT-fleet-november-2026.
 So every board must publish **one line beginning `5-day expectation:`** saying what a 5-day
 hold on this board is expected to do. Publish the measured number for the board you are
 writing and name the tier the reader should treat as the book. The checker fails a board
-that omits it (from `in-play-artifact-v4`; earlier boards are grandfathered).
+that omits it (from `in-play-artifact-v4` — v4 and v5 boards; earlier boards
+are grandfathered).
 
 #### Section order
 
@@ -813,6 +837,7 @@ not carry the other slot's column.
 |---|---|
 | `has_catalyst_timestamp` | `yes` / `no` — did the catalyst carry a verified timestamp? |
 | `reason_without_timestamp` | the catalyst REASON, present even when there is no timestamp |
+| `gap_given_back_pct` | the percentage of the OPENING move already given back at the decision time (`n/a` when the opening gap is unknown). Published on the OPEN slot's rows, where the opening gap exists. A DESCRIPTOR beside `gap_verdict` - it never changes a tier and never drops a row |
 
 **The missing tape costs the timestamp, not the reason.** The pre-open feed's catalyst
 column is often unusable ("no catalyst captured at this checkpoint"), but the routine
@@ -854,7 +879,7 @@ for U in \
   # The marker is mandatory: from 2026-12-02 the board must publish its 5-day
   # expectation, and only a v4 checker enforces it. A cached OLD checker would pass
   # a board that omits the line.
-  if [ -s "$C.tmp" ] && grep -q 'in-play-artifact-v4' "$C.tmp" 2>/dev/null; then
+  if [ -s "$C.tmp" ] && grep -q 'in-play-artifact-v5' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CAPTURE_SCRIPT_VERSION: 2026-12-02.1
+CAPTURE_SCRIPT_VERSION: 2026-12-02.2
 # CAPTURE_SLOT_ANCHOR_V1 - the capability marker for the SLOT + PRICE ANCHOR: every
 # row says which checkpoint wrote it and what its price is anchored to. The 09:50 slot
 # runs after the scanner has rolled `close` to the live price, which FREEZES
@@ -1420,6 +1420,157 @@ EDGAR_ITEMS = {
 EDGAR_WORKERS = 4
 
 
+# ---- THE GUIDANCE DELTA (2026-12-02) ----------------------------------------
+# Measured 2026-12-02: GTLB was the 09:50 board's headline mover at +26.9% on a
+# Q3 FY27 beat-and-raise, and gave back 87% of the gap within the hour. The
+# board could see the move and the catalyst, but not that the move was 11.7x the
+# size of the guidance change that caused it (+26.93% gap against a +2.30% FY27
+# revenue raise). A gap that large relative to the news is a RE-RATING, and
+# re-ratings are what fade.
+#
+# The delta is read from the researched catalyst TEXT, but ONLY when the text
+# names an explicit prior AND a new guided figure. A RANGE - "$1,156-1,158M" - is
+# NOT a prior and a new: its width is ~0.2%, not a 2.3% raise, so reading it as
+# one would publish a WRONG ratio. A range therefore yields None and the cell
+# reads n/a.
+#
+# This is deliberately CONSERVATIVE: a wrong ratio is worse than no ratio, and the
+# cell is a DESCRIPTOR - no row is dropped, de-ranked or excluded for it.
+_GUIDE_VERB_RE = re.compile(
+    r"\b(raised?|lifted?|boosted?|hiked?|trimmed?|cut|lowered?|reduced?)\b",
+    re.IGNORECASE)
+
+# "X from Y" - the NEW figure first, the prior second.
+_GUIDE_PAIR_RE = re.compile(
+    r"\$?([0-9][0-9,.]*[bm]?)\s+from\s+\$?([0-9][0-9,.]*[bm]?)",
+    re.IGNORECASE)
+
+# "to Y from Z" - the new figure, then the prior.
+# A PRICE TARGET is an analyst action on a share price, not a change in what
+# the company guides. It must never become a gap-vs-guidance-change ratio.
+_GUIDE_NOT_RE = re.compile(
+    r"\b(price\s+target|target\s+price|analyst|rating|upgrade|downgrade)\b",
+    re.IGNORECASE)
+
+# A figure that is itself a RANGE is not a single number, and reducing it to
+# one endpoint would publish a number the headline never stated.
+_RANGE_IN_PAIR_RE = re.compile(
+    r"\$?[0-9][0-9,.]*[bm]?[-–—]\$?[0-9]",
+    re.IGNORECASE)
+
+# A range BESIDE the matched number is the same defect: the figure the
+# headline states is a range, not a point.
+_RANGE_BESIDE_RE = re.compile(
+    r"\$?[0-9][0-9,.]*[bm]?[-–—]\$?[0-9][0-9,.]*[bm]?",
+    re.IGNORECASE)
+
+# "from X to Y" - the prior figure, then the new one.
+_GUIDE_FROM_TO_RE = re.compile(
+    r"\s+from\s+\$?([0-9][0-9,.]*[bm]?)\s+to\s+\$?([0-9][0-9,.]*[bm]?)",
+    re.IGNORECASE)
+
+# "to Y from Z" - the new figure, then the prior.
+_GUIDE_PAIR_REV_RE = re.compile(
+    r"\$?([0-9][0-9,.]*[bm]?)\s+to\s+\$?([0-9][0-9,.]*[bm]?)"
+    r"\s+from\s+\$?([0-9][0-9,.]*[bm]?)",
+    re.IGNORECASE)
+
+
+def _scale(v, suffix):
+    """A $m / $b figure scaled to absolute units."""
+    if not suffix:
+        return v
+    s = suffix.lower()
+    if s == "b":
+        return v * 1000.0
+    return v
+
+
+def _suffix_of(raw):
+    """The $m/$b suffix of a matched figure, from the raw match text."""
+    tail = str(raw)[-1:].lower()
+    return tail if tail in ("b", "m") else None
+
+
+def _split_figure(raw):
+    """A matched figure as (value, suffix) - the number and its $m/$b suffix.
+
+    The suffix is GLUED to the number in the pattern (so the engine can never
+    backtrack it away), which means it has to be split off again here.
+    """
+    s = str(raw)
+    suffix = _suffix_of(s)
+    if suffix:
+        s = s[:-1]
+    try:
+        return float(s.replace(",", "")), suffix
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _pair_numbers(m, gi, gj, span=None):
+    """The two numbers of a matched pair, or (None, None).
+
+    A matched figure may itself be a RANGE, and a range is NOT a single
+    number. A range is rejected here rather than reduced to its first endpoint,
+    because reducing it would publish a ratio computed from a number the
+    headline never stated.
+
+    The range test looks at the SURROUNDING text, not just the matched span:
+    the form 'to $1,156-1,158M from $1,129-1,133M' puts the range BESIDE the
+    matched number, so the matched span alone never sees it.
+    """
+    a, a_sfx = _split_figure(m.group(gi))
+    b, b_sfx = _split_figure(m.group(gj))
+    if a is None or b is None:
+        return None, None
+    window = span if span is not None else m.group(0)
+    if _RANGE_IN_PAIR_RE.search(window) or _RANGE_BESIDE_RE.search(window):
+        return None, None
+    return (_scale(a, a_sfx), _scale(b, b_sfx))
+
+
+def guidance_delta_pct(text):
+    """The % change in a guided metric named by a catalyst headline, or None.
+
+    None is the common answer and it is the HONEST one: it means the text did
+    not name an explicit prior and a new guided figure. Only a pair of figures
+    yields a delta, and the pair must be GUIDANCE - a price target is not a
+    guidance change, and neither is a beat.
+    """
+    if not text:
+        return None
+    t = str(text)
+    # A guidance VERB must be present - otherwise a random pair of numbers in a
+    # headline (a beat, a price target) is not a guidance change.
+    if not _GUIDE_VERB_RE.search(t):
+        return None
+    # ... and it must be the GUIDANCE sense of that verb.
+    if _GUIDE_NOT_RE.search(t):
+        return None
+    # "to Y from Z" - the new figure first.
+    m = _GUIDE_PAIR_REV_RE.search(t)
+    if m:
+        new, old = _pair_numbers(m, 1, 2, span=t[max(0, m.start() - 40):m.end() + 40])
+        if new is None:
+            return None
+        return (new - old) / abs(old) * 100.0
+    # "X from Y" - the prior figure first.
+    m = _GUIDE_PAIR_RE.search(t)
+    if m:
+        new, old = _pair_numbers(m, 1, 2, span=t[max(0, m.start() - 40):m.end() + 40])
+        if new is None:
+            return None
+        return (new - old) / abs(old) * 100.0
+    # "from X to Y" - the prior figure first and the new one after it.
+    m = _GUIDE_FROM_TO_RE.search(t)
+    if m:
+        old, new = _pair_numbers(m, 1, 2, span=t[max(0, m.start() - 40):m.end() + 40])
+        if new is None:
+            return None
+        return (new - old) / abs(old) * 100.0
+    return None
+
 def infer_cat(text):
     if not text:
         return "other"
@@ -2319,6 +2470,10 @@ def build(date_str, checkpoint, top_n=8):
                 "price": pr.get("price"),
                 "cat": infer_cat((trr or {}).get("why")),
                 "why": (trr or {}).get("why"),
+                # THE GUIDANCE CHANGE the move was priced against (2026-12-02).
+                # None when the catalyst text names no explicit prior and new
+                # guided figure - the honest answer, not a zero.
+                "guidance_delta_pct": guidance_delta_pct((trr or {}).get("why")),
                 "ref": None,
                 # A RETAIL NARRATIVE IS NOT A VERIFIED CAUSE. The chatter summary has
                 # no publication stamp and no article behind it, so it can never earn

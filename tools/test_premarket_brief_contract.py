@@ -40,7 +40,7 @@ CSV_COLUMNS = [
     "prior_close", "gap_pct", "prior_session_change_pct", "premarket_volume",
     "avg_volume_30d", "pct_of_adv", "market_cap", "sector", "exchange",
     "liquid_screen", "quality_screen", "has_news", "key_level", "invalidation",
-    "setup_theme", "setup_published",
+    "setup_theme", "setup_published", "guidance_delta_pct",
 ]
 
 ROWS = [
@@ -50,21 +50,21 @@ ROWS = [
     ["AMD", "Advanced Micro Devices", 452.02, 477.77, 450.10, 404.40, 11.78,
      -17.26, 1282734, 23659987, 5.42, 660172878478, "Technology", "NASDAQ",
      "pass", "pass", "yes", "477.77",
-     "below 450.10 - the gap filled", "C1 Semis", "yes"],
+     "below 450.10 - the gap filled", "C1 Semis", "yes", "2.30"],
     ["MRVL", "Marvell Technology", 151.32, 156.70, 150.00, 133.55, 13.31,
      -16.43, 1005470, 25582543, 3.93, 117110000496, "Technology", "NASDAQ",
      "pass", "pass", "yes", "156.70",
-     "below 150.00 - the gap filled", "C1 Semis", "yes"],
+     "below 150.00 - the gap filled", "C1 Semis", "yes", "n/a"],
     ["INTC", "Intel", 62.20, 63.10, 61.40, 59.97, 3.72, -8.81, 990000,
      25582543, 3.87, 317008000000, "Technology", "NASDAQ", "pass", "pass", "no",
-     "59.97", "a trade back to or below 59.97 - the gap filled", "", "no"],
+     "59.97", "a trade back to or below 59.97 - the gap filled", "", "no", "n/a"],
     # the tail tier: one gate-failing mover, one printed-but-flat watcher
     ["TAILA", "Tailco Alpha", 11.40, 12.40, 11.20, 12.00, -5.00, 1.20, 50000,
      900000, 5.56, 25000000, "Health Technology", "NASDAQ", "fail", "fail", "no",
-     "12.00", "below 11.20", "", "no"],
+     "12.00", "below 11.20", "", "no", "n/a"],
     ["TAILB", "Tailco Bravo", 8.16, 8.20, 7.95, 8.00, 2.00, -0.80, 80000,
      1200000, 6.67, 45000000, "Technology", "NASDAQ", "pass", "fail", "no",
-     "8.00", "back to or below 8.00", "", "no"],
+     "8.00", "back to or below 8.00", "", "no", "n/a"],
 ]
 
 buf = io.StringIO()
@@ -79,7 +79,7 @@ MD = """# Agentic Pre-Market Brief — 2026-11-06 (Friday)
 ---
 date: 2026-11-06
 cron: 26-agentic-pre-market-brief
-contract: premarket-brief-artifact-v2
+contract: premarket-brief-artifact-v3
 fire_time_et: 2026-11-06 08:30
 snapshot_et: 08:42
 source: TradingView america scanner + MCP-bridge market-recap
@@ -119,32 +119,32 @@ prior close.
 
 ### C1 — Semis
 
-| Ticker | Prior close | Pre-market last | Gap % | PM range | Key level | Invalidation |
-|---|---|---|---|---|---|---|
-| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 477.77 | below 450.10 - the gap filled |
-| MRVL | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | 156.70 | below 150.00 - the gap filled |
+| Ticker | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | Invalidation |
+|---|---|---|---|---|---|---|---|
+| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 5.1x revenue | 477.77 | below 450.10 - the gap filled |
+| MRVL | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | n/a | 156.70 | below 150.00 - the gap filled |
 
 ## 3. Pre-market gaps — top 25 market-wide
 
-| Ticker | Name | Prior close | Pre-market last | Gap % | PM range | Key level | Invalidation | Pm vol | %ADV | Mkt cap |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **MRVL** | Marvell Technology | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | 156.70 | below 150.00 - the gap filled | 1,005,470 | 3.9% | 117,110M |
+| Ticker | Name | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | Invalidation | Pm vol | %ADV | Mkt cap |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **MRVL** | Marvell Technology | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | n/a | 156.70 | below 150.00 - the gap filled | 1,005,470 | 3.9% | 117,110M |
 
 ### Tail — the names the gates and the table cap left out
 
 Ranked by |gap| so a name that gapped down and then ran is not filed under losers. A watchlist,
 not a second set of setups.
 
-| Ticker | Prior close | Pre-market last | Gap % | PM range | Key level | Invalidation | Cohort |
-|---|---|---|---|---|---|---|---|
-| TAILA | 12.00 | 11.40 | -5.00% | 11.20 - 12.40 | 12.00 | below 11.20 | gate-fail |
-| TAILB | 8.00 | 8.16 | +2.00% | 7.95 - 8.20 | 8.00 | back to or below 8.00 | flat-print |
+| Ticker | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | Invalidation | Cohort |
+|---|---|---|---|---|---|---|---|---|
+| TAILA | 12.00 | 11.40 | -5.00% | 11.20 - 12.40 | n/a | 12.00 | below 11.20 | gate-fail |
+| TAILB | 8.00 | 8.16 | +2.00% | 7.95 - 8.20 | n/a | 8.00 | back to or below 8.00 | flat-print |
 
 ## 4. Top losers — top 10 market-wide
 
-| Ticker | Name | Prior close | Pre-market last | Gap % | PM range | Key level | Invalidation | Pm vol | %ADV | Mkt cap |
-|---|---|---|---|---|---|---|---|---|---|---|
-| **INTC** | Intel | 59.97 | 62.20 | +3.72% | 61.40 - 63.10 | 63.10 | below 61.40 - the gap filled | 990,000 | 3.9% | 317,008M |
+| Ticker | Name | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | Invalidation | Pm vol | %ADV | Mkt cap |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **INTC** | Intel | 59.97 | 62.20 | +3.72% | 61.40 - 63.10 | n/a | 63.10 | below 61.40 - the gap filled | 990,000 | 3.9% | 317,008M |
 
 ## 5. StockTwits lead read
 
@@ -268,17 +268,33 @@ def m5(t, c):
 
 @mutation("a level column is missing from the theme-cluster table")
 def m6(t, c):
-    return t.replace("| Ticker | Prior close | Pre-market last | Gap % | PM range | Key level "
-                      "| Invalidation |\n|---|---|---|---|---|---|---|",
-                      "| Ticker | Prior close | Pre-market last | Gap % | PM range |\n"
-                      "|---|---|---|---|---|"), c
+    out = []
+    for ln in t.split(chr(10)):
+        if ln.startswith("| Ticker | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level "):
+            hdr = ln.replace(" | Gap:raise |", " |")
+            out.append(hdr)
+            out.append("|" + "---|" * (hdr.count("|") - 1))
+            continue
+        if ln.startswith("| AMD | 404.40 | 452.02 |"):
+            out.append(ln.replace(" | 5.1x revenue |", " |"))
+            continue
+        if ln.startswith("| MRVL | 133.55 | 151.32 |"):
+            out.append(ln.replace(" | n/a |", " |"))
+            continue
+        out.append(ln)
+    return chr(10).join(out), c
 
 
 @mutation("a published name has an empty invalidation")
 def m7(t, c):
-    return t.replace("| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 477.77 | below "
-                      "450.10 - the gap filled |",
-                      "| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 477.77 |  |"), c
+    old = (
+        "| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 5.1x revenue | 477.77 | below "
+        "450.10 - the gap filled |"
+    )
+    new = (
+        "| AMD | 404.40 | 452.02 | +11.78% | 450.10 - 477.77 | 5.1x revenue | 477.77 |  |"
+    )
+    return t.replace(old, new), c
 
 
 @mutation("a published gap disagrees with the CSV")
@@ -289,10 +305,30 @@ def m8(t, c):
 
 @mutation("a published name is not in the CSV")
 def m9(t, c):
-    return t.replace("| MRVL | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | 156.70 | below "
-                      "150.00 - the gap filled |",
-                      "| ZZZZ | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | 156.70 | below "
-                      "150.00 - the gap filled |"), c
+    old = (
+        "| MRVL | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | n/a | 156.70 | below "
+        "150.00 - the gap filled |"
+    )
+    new = (
+        "| ZZZZ | 133.55 | 151.32 | +13.31% | 150.00 - 156.70 | n/a | 156.70 | below "
+        "150.00 - the gap filled |"
+    )
+    return t.replace(old, new), c
+
+
+@mutation("the published Gap:raise ratio disagrees with the CSV guidance delta")
+def m_ratio_wrong(t, c):
+    # AMD's CSV row carries a +2.30% guidance delta and an 11.78% gap, so the
+    # published ratio must be ~5.1x. Publish a number that no arithmetic on the
+    # CSV can reproduce - the ratio is DERIVED, so the two cannot disagree.
+    return t.replace("| 5.1x revenue |", "| 9.9x revenue |"), c
+
+
+@mutation("a name with a guidance delta publishes no Gap:raise ratio")
+def m_ratio_missing(t, c):
+    # The CSV says this name was gapped on a guidance change, so the brief owes
+    # the reader the ratio. A blank cell is a silent failure.
+    return t.replace("| 5.1x revenue |", "|"), c
 
 
 @mutation("the CSV header is missing a promised column")
@@ -379,7 +415,7 @@ def m20(t, c):
 
 @mutation("the contract marker is missing")
 def m16(t, c):
-    return t.replace("contract: premarket-brief-artifact-v2\n", ""), c
+    return t.replace("contract: premarket-brief-artifact-v3\n", ""), c
 
 
 @mutation("the tail capability marker is missing from the front matter")
@@ -404,19 +440,25 @@ def m22(t, c):
 
 @mutation("the tail table loses its Cohort column")
 def m23(t, c):
-    return t.replace("| Ticker | Prior close | Pre-market last | Gap % | PM range | Key level | "
-                      "Invalidation | Cohort |",
-                      "| Ticker | Prior close | Pre-market last | Gap % | PM range | Key level | "
-                      "Invalidation |"), c
+    old = (
+        "| Ticker | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | "
+        "Invalidation | Cohort |"
+    )
+    new = (
+        "| Ticker | Prior close | Pre-market last | Gap % | PM range | Gap:raise | Key level | "
+        "Invalidation |"
+    )
+    return t.replace(old, new), c
 
 
 @mutation("the tail table is ordered by gap, not by |gap|")
 def m24(t, c):
-    return t.replace(
-        "| TAILA | 12.00 | 11.40 | -5.00% | 11.20 - 12.40 | 12.00 | below 11.20 | gate-fail |\n"
-        "| TAILB | 8.00 | 8.16 | +2.00% | 7.95 - 8.20 | 8.00 | back to or below 8.00 | flat-print |",
-        "| TAILB | 8.00 | 8.16 | +2.00% | 7.95 - 8.20 | 8.00 | back to or below 8.00 | flat-print |\n"
-        "| TAILA | 12.00 | 11.40 | -5.00% | 11.20 - 12.40 | 12.00 | below 11.20 | gate-fail |"), c
+    lines = t.split(chr(10))
+    ia = [i for i, ln in enumerate(lines) if ln.startswith("| TAILA |")]
+    ib = [i for i, ln in enumerate(lines) if ln.startswith("| TAILB |")]
+    if ia and ib:
+        lines[ia[0]], lines[ib[0]] = lines[ib[0]], lines[ia[0]]
+    return chr(10).join(lines), c
 
 
 @mutation("a tail row's gap disagrees with the companion CSV")

@@ -41,7 +41,12 @@ import os
 import re
 import sys
 
-CONTRACT_VERSION = "premarket-brief-artifact-v2"
+CONTRACT_VERSION = "premarket-brief-artifact-v3"
+# A brief published under an OLDER contract is GRANDFATHERED: it is checked against
+# the rules that were in force when it was written. A checker that fails a historical
+# brief for a rule that post-dates it is a false alarm, and the fleet's auditors treat
+# those as findings - so the marker decides which rule set applies.
+LEGACY_CONTRACT_VERSIONS = ("premarket-brief-artifact-v2",)
 
 # --- C3: the pinned CSV header (date-independent column names, exact order) --------
 CSV_COLUMNS = [
@@ -49,7 +54,7 @@ CSV_COLUMNS = [
     "prior_close", "gap_pct", "prior_session_change_pct", "premarket_volume",
     "avg_volume_30d", "pct_of_adv", "market_cap", "sector", "exchange",
     "liquid_screen", "quality_screen", "has_news", "key_level", "invalidation",
-    "setup_theme", "setup_published",
+    "setup_theme", "setup_published", "guidance_delta_pct",
 ]
 
 # --- C2: the level columns every published name must carry ------------------------
@@ -69,10 +74,28 @@ LEVEL_COLUMNS = [
     ("key_level", (r"^keylevel$", r"^decidelevel$", r"^level$"), "Key level"),
     ("invalidation", (r"^invalidation$", r"^invalidations$", r"^invalidate$"),
      "Invalidation"),
+    # The gap measured against the guidance change that caused it (2026-12-02).
+    # A DESCRIPTOR, not a filter: a high ratio is published with a RE-RATING
+    # marker, and the name is never dropped for it.
+    ("gap_to_raise", (r"^gapraise$", r"^gapraise$", r"^gaptoraiseratio$",
+                 r"^gapvsguidance$", r"^gaptoraise$"),
+     "Gap:raise"),
 ]
 # The five the user's acceptance criteria name (the range is extra but promised).
+# The same contract, keyed by id, for a check that needs ONE column.
+LEVEL_COLUMNS_BY_ID = {cid: (pats, human) for cid, pats, human in LEVEL_COLUMNS}
 REQUIRED_LEVELS = ("prior_close", "premarket_last", "gap_pct", "key_level",
                    "invalidation")
+
+def is_current(version):
+    """True when the artifact carries the CURRENT contract (v3).
+
+    The v3 rules (the CSV's `guidance_delta_pct`, the tables' `Gap:raise`
+    column) apply from v3 ONWARDS. A v2 brief predates them and is
+    grandfathered against them.
+    """
+    return version == CONTRACT_VERSION
+
 
 # --- C1: the Bottom line labels, literal and ordered --------------------------------
 BOTTOM_LINE_LABELS = ("the one setup", "the one risk", "the one thing to watch")
@@ -222,13 +245,30 @@ def ticker_of(cells):
 # C0 — the contract marker
 # ----------------------------------------------------------------------------------
 def check_marker(raw):
+    """The contract marker, AND the version it names.
+
+    The version decides which rule set applies. A brief published under
+    `premarket-brief-artifact-v2` (before the 2026-12-02 descriptors) is
+    GRANDFATHERED: it is checked against the rules in force when it was written.
+    """
     problems = []
     head = "\n".join(raw.split("\n")[:40])
-    if CONTRACT_VERSION not in head:
+    version = None
+    m = re.search(r"premarket-brief-artifact-v(\d+)", head)
+    if m:
+        version = "premarket-brief-artifact-v%s" % m.group(1)
+    if version == CONTRACT_VERSION or version in LEGACY_CONTRACT_VERSIONS:
+        pass
+    elif version is None:
         problems.append(
             f"the artifact carries no `{CONTRACT_VERSION}` marker in its first 40 lines "
             f"— it was produced from an older spec. Re-read the skill spec and rebuild it.")
-    return problems
+    else:
+        problems.append(
+            f"the artifact carries contract '{version}', expected '{CONTRACT_VERSION}' — "
+            f"it was produced by an older copy of the spec. Re-read the skill spec and "
+            f"rebuild it.")
+    return problems, version
 
 
 # ----------------------------------------------------------------------------------
@@ -277,7 +317,69 @@ def check_bottom_line(lines):
 # ----------------------------------------------------------------------------------
 # C2 — the levels on every published name
 # ----------------------------------------------------------------------------------
-def check_levels(lines, csv_rows):
+def check_gap_to_raise(lines, csv_rows, version=None):
+    """The published Gap:raise ratio must AGREE with the CSV's guidance delta.
+
+    The ratio is DERIVED, so a table cell and the companion CSV must not be able
+    to disagree: a reader who computes gap / delta from the CSV must land on the
+    number the table prints. A ratio is also a DESCRIPTOR - a name with a high
+    ratio is PUBLISHED, never dropped - so this check never removes a row; it
+    only catches a number that is wrong.
+    """
+    problems = []
+    seen = 0
+    if not is_current(version):
+        # A v2 brief predates the descriptor - grandfathered against it.
+        return problems
+    for key, label in (("2themeclusters", "the theme clusters"),
+                       ("3premarketgaps", "the pre-market gaps table"),
+                       ("4toplosers", "the top-losers table")):
+        span = section_span(lines, key)
+        if not span:
+            continue
+        body = strip_fences(body_of(lines, span))
+        for header, rows in tables(body):
+            ti = col_index(header, (r"^ticker$", r"^symbol$", r"^name$"))
+            if ti is None:
+                continue
+            gi = col_index(header, LEVEL_COLUMNS_BY_ID["gap_to_raise"][0])
+            if gi is None:
+                continue
+            for r in rows:
+                t = ticker_of(r)
+                if not t:
+                    continue
+                seen += 1
+                cell = (r[gi] if gi < len(r) else "").strip()
+                ref = csv_rows.get(t) or {}
+                delta = ref.get("guidance_delta_pct")
+                gap = ref.get("gap_pct")
+                if delta is None or gap is None or delta == 0:
+                    # No guidance change for this name: the cell must say so
+                    # rather than publish a number nobody can reproduce.
+                    if cell and cell.lower() not in ("n/a", "na", "-", "—"):
+                        problems.append("%s: %s publishes a Gap:raise of %r but the CSV"
+                                        " carries no guidance delta for it"
+                                        % (label, t, cell))
+                    continue
+                expect = abs(gap) / abs(delta)
+                m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*x", cell)
+                if not m:
+                    problems.append("%s: %s has a Gap:raise cell %r that publishes no"
+                                    " ratio" % (label, t, cell))
+                    continue
+                got = float(m.group(1))
+                if abs(got - expect) > max(0.15, expect * 0.02):
+                    problems.append("%s: %s publishes a Gap:raise of %.1fx against the"
+                                    " CSV's %.1fx (gap %.4f%% / delta %.4f%%) - the"
+                                    " ratio is derived, so the two cannot disagree"
+                                    % (label, t, got, expect, gap, delta))
+    if seen == 0:
+        return problems
+    return problems
+
+
+def check_levels(lines, csv_rows, version=None):
     problems = []
     seen_names = 0
     for key, label in (("2themeclusters", "the theme clusters"),
@@ -296,6 +398,10 @@ def check_levels(lines, csv_rows):
             found_any = True
             missing_cols = []
             for cid, patterns, human in LEVEL_COLUMNS:
+                # The `Gap:raise` descriptor (v3) is required only on a v3
+                # brief; a v2 brief predates it and is grandfathered against it.
+                if cid == "gap_to_raise" and not is_current(version):
+                    continue
                 if col_index(header, patterns) is None:
                     missing_cols.append(human)
             if missing_cols:
@@ -348,10 +454,18 @@ def check_levels(lines, csv_rows):
 # ----------------------------------------------------------------------------------
 # C3 — the CSV header
 # ----------------------------------------------------------------------------------
-def check_csv_header(cols):
+def check_csv_header(cols, version=None):
     problems = []
-    missing = [c for c in CSV_COLUMNS if c not in cols]
-    extra = [c for c in cols if c not in CSV_COLUMNS]
+    # The CSV's `guidance_delta_pct` (v3) is the DENOMINATOR of the published
+    # ratio, so a v3 brief must carry it. A v2 brief predates it: there the column is
+    # neither required nor "unpromished".
+    required = [c for c in CSV_COLUMNS]
+    allowed = set(CSV_COLUMNS)
+    if not is_current(version):
+        required = [c for c in required if c != "guidance_delta_pct"]
+        allowed.add("guidance_delta_pct")
+    missing = [c for c in required if c not in cols]
+    extra = [c for c in cols if c not in allowed]
     if missing:
         problems.append(f"the CSV header is missing {missing}")
     if extra:
@@ -616,21 +730,28 @@ def main() -> int:
             "prior_close": num(r.get("prior_close")),
             "premarket_last": num(r.get("premarket_last")),
             "gap_pct": num(r.get("gap_pct")),
+            # The % change in the guided metric (2026-12-02). None when the
+            # name was not gapped on a guidance change.
+            "guidance_delta_pct": num(r.get("guidance_delta_pct")),
         }
 
     print(f"check-premarket-brief: {args.md}")
     print(f"  csv columns: {len(cols)} | csv rows: {len(rows)}")
 
-    record("C0_MARKER", check_marker(raw), f"the artifact carries {CONTRACT_VERSION}")
+    marker_problems, version = check_marker(raw)
+    record("C0_MARKER", marker_problems, f"the artifact carries {CONTRACT_VERSION}")
     record("C1_BOTTOM_LINE", check_bottom_line(lines),
            "3 lines, the three labels, above the theme TL;DR")
 
-    lvl_problems, seen = check_levels(lines, csv_rows)
+    lvl_problems, seen = check_levels(lines, csv_rows, version)
     record("C2_LEVELS", lvl_problems,
            f"{seen} published names carry prior close, pre-market last, gap %, PM range, "
            f"key level and invalidation")
 
-    record("C3_CSV_HEADER", check_csv_header(cols),
+    record("C2_GAP_TO_RAISE", check_gap_to_raise(lines, csv_rows, version),
+           "the published Gap:raise ratio agrees with the CSV guidance delta "
+           "(a descriptor, never a filter - no name is dropped for a high ratio)")
+    record("C3_CSV_HEADER", check_csv_header(cols, version),
            f"the header is the pinned {len(CSV_COLUMNS)} date-independent columns")
     record("C3_CSV_ROWS", check_csv_rows(rows),
            "every row carries its prices and every published setup carries its levels")

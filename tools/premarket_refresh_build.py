@@ -95,6 +95,14 @@ import sys
 # denominator is now the table's own size, and the rules say what is true of the file that
 # carries them. It SUPERSEDES v3, v4, v5 and v6, which are still named here so a procedure
 # copy that asks for any of them still fetches a WORKING file rather than nothing.
+# Capability marker. v8 (2026-12-02) publishes the gap-quality table's `Gap:raise`
+# column - the gap measured against the size of the guidance change that caused it -
+# and splits the MARGIN DIRECTION out of the EARNINGS-RAISE driver class, so the reader
+# sees WHICH WAY the change ran. Both are DESCRIPTORS: the setup-slot ladder is
+# untouched and no name is dropped, de-ranked or excluded for a high ratio. It
+# SUPERSEDES premarket-refresh-build-v7, which is still named here so the version
+# history stays readable.
+PREMARKET_REFRESH_BUILD_V8 = "premarket-refresh-build-v8"
 PREMARKET_REFRESH_BUILD_V7 = "premarket-refresh-build-v7"
 PREMARKET_REFRESH_BUILD_V6 = "premarket-refresh-build-v6"
 PREMARKET_REFRESH_BUILD_V5 = "premarket-refresh-build-v5"
@@ -223,8 +231,103 @@ def invalidation(row, prior):
     return "below PM low %s" % fmt(num(row.get("premarket_low")), 4).rstrip("0").rstrip(".")
 
 
+# ---- THE GAP-TO-RAISE RATIO (2026-12-02) -----------------------------------
+# Measured 2026-12-02: GTLB was promoted to the setup slot with a +25.71% gap and
+# an EARNINGS-RAISE+ANCHORED driver, and gave back 87% of the gap in the first
+# hour. The refresh could see the GAP and the DRIVER - but not that the gap was
+# 11.7x the size of the guidance change that caused it (+26.93% gap vs a +2.30%
+# FY27 revenue raise). A gap that large relative to the news is a RE-RATING, and
+# re-ratings are what fade.
+#
+# The arithmetic lives in ONE place (_shared/gap_fundamentals.py) so the six
+# routines that need it cannot drift. The builder is fetched standalone, so it
+# loads the helper from disk and falls back to the identical local definition if
+# the helper was not fetched.
+GAP_FUNDAMENTALS_MARKER = "GAP_FUNDAMENTALS_V1"
+
+
+def _load_gap_fundamentals():
+    """Import the shared helper from the usual places, or None."""
+    import importlib.util
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "gap_fundamentals.py"),
+                 "/workspace/gap_fundamentals.py",
+                 "/workspace/_shared/gap_fundamentals.py"):
+        if not os.path.exists(cand):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("gap_fundamentals", cand)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if getattr(mod, "GAP_FUNDAMENTALS_V1", None) == GAP_FUNDAMENTALS_MARKER:
+                return mod
+        except Exception:
+            continue
+    return None
+
+
+_GF = _load_gap_fundamentals()
+
+
+def gap_to_raise_ratio(gap_pct, revenue_delta_pct=None, eps_delta_pct=None):
+    """The gap measured against the guidance change it prices.
+
+    Returns (ratio, denominator_label) or (None, None) when either side is
+    unknown. Delegates to the shared helper; the local fallback is the same
+    arithmetic so the number is never missing from a board.
+    """
+    if _GF is not None:
+        return _GF.gap_to_raise_ratio(gap_pct, revenue_delta_pct, eps_delta_pct)
+    g = num(gap_pct)
+    if g is None:
+        return (None, None)
+    rd = num(revenue_delta_pct)
+    if rd is not None and rd != 0:
+        return (abs(g) / abs(rd), "revenue")
+    ed = num(eps_delta_pct)
+    if ed is not None and ed != 0:
+        return (abs(g) / abs(ed), "EPS")
+    return (None, None)
+
+
+def is_reframing(ratio):
+    """True when the gap is a re-rating rather than a repricing of cash flows."""
+    if _GF is not None:
+        return _GF.is_reframing(ratio)
+    r = num(ratio)
+    return bool(r is not None and r > 5.0)
+
+
 def key_level(row, prior):
     return "prior close %s" % fmt(prior, 2)
+
+
+def raise_ratio_for(row, drivers, morning):
+    """The gap-to-raise ratio for a name, or (None, None).
+
+    The guidance delta is JUDGEMENT the run supplies in the slots map (the agent
+    read the issuer's release and the PRIOR guide), so it is read from there; the
+    RATIO itself is computed here, never typed.
+
+    The run may supply either the prior and new guided midpoints
+    (guidance_prior / guidance_new) or the change directly
+    (guidance_delta_pct). The midpoints are preferred because the delta is then
+    derived from two published numbers rather than asserted.
+
+    The name is NOT dropped or demoted for a high ratio - a high ratio is a
+    WARNING the reader acts on, published beside the name.
+    """
+    d = drivers.get(row["ticker"]) or {}
+    prior = num(d.get("guidance_prior"))
+    new = num(d.get("guidance_new"))
+    if prior is not None and new is not None and prior != 0:
+        delta = (new - prior) / abs(prior) * 100.0
+    else:
+        delta = num(d.get("guidance_delta_pct"))
+    if delta is None:
+        return (None, None)
+    return gap_to_raise_ratio(row.get("premarket_change"),
+                              revenue_delta_pct=delta)
 
 
 def driver_for(row, drivers, morning):
@@ -929,7 +1032,7 @@ def build(args):
       % (snap, len(tail_rows), len(tail_pool), len(gate_fail)))
     A("")
     A("| Ticker | Cohort | Prior close | Pre-market last | Gap % | PM range | Key level | "
-      "Invalidation |")
+      "Key level | Invalidation |")
     A("|---|---|---|---|---|---|---|---|")
     for r in tail_rows:
         pm = num(r["premarket_close"])
@@ -947,21 +1050,25 @@ def build(args):
       "the gap was made and whether it is still holding, not a filter - the **Driver** column is "
       "what ranks.")
     A("")
-    A("| Ticker | Name | Gap % | PM range | Hold % | pm %ADV | Print | Driver | Key level | "
+    A("| Ticker | Name | Gap % | PM range | Hold % | pm %ADV | Print | Driver | Gap:raise | Key level | "
       "Invalidation |")
-    A("|---|---|---|---|---|---|---|---|---|---|")
+    A("|---|---|---|---|---|---|---|---|---|---|---|")
     for r in head_up + head_dn:
         pc = num(r["premarket_close"]) / (1 + num(r["premarket_change"]) / 100.0)
         h = hold_pct(r)
         q, hf = print_flags(r)
         drv, _ = driver_for(r, drivers, morning)
-        A("| %s | %s | %+.2f%% | %s-%s | %s | %s | %s+%s | %s | %s | %s |"
+        ratio, ratio_den = raise_ratio_for(r, drivers, morning)
+        ratio_cell = ("%.1fx %s" % (ratio, ratio_den) if ratio is not None else "n/a")
+        if ratio is not None and is_reframing(ratio):
+            ratio_cell += " RE-RATING"
+        A("| %s | %s | %+.2f%% | %s-%s | %s | %s | %s+%s | %s | %s | %s | %s |"
           % (r["ticker"], r.get("description") or "", num(r["premarket_change"]),
              fmt(num(r["premarket_low"]), 4).rstrip("0").rstrip("."),
              fmt(num(r["premarket_high"]), 4).rstrip("0").rstrip("."),
              h if h is not None else "n/a",
              ("%.2f%%" % adv_pct(r)) if adv_pct(r) is not None else "n/a",
-             q, hf, drv, key_level(r, pc), invalidation(r, pc)))
+             q, hf, drv, ratio_cell, key_level(r, pc), invalidation(r, pc)))
     A("")
     A("- **PM range** = `premarket_low` - `premarket_high`. **Hold %** = (premarket_close - low) / "
       "(high - low) x 100: 100 = the last print is at the top of its pre-market range (the gap is "
@@ -970,6 +1077,15 @@ def build(args):
     A("- **Driver** is read from the catalyst the 08:30 brief already sourced - this file searches "
       "for no news. `has_news = no` in the morning CSV is `NONE`, and so is a name whose cluster "
       "carried the news but whose own catalyst was not sourced.")
+    A("- **Gap:raise** = the gap measured against the size of the GUIDANCE CHANGE "
+      "that caused it: the gap % divided by the % change in the guided revenue, "
+      "with the denominator named. A gap many times the guidance change is a "
+      "RE-RATING of the story rather than a repricing of cash flows, and "
+      "re-ratings are what fade. Measured 2026-12-02: GTLB was +26.93% on a "
+      "+2.30% FY27 revenue raise = 11.7x, and it gave back 87% of the gap in "
+      "the first hour. **It is a descriptor, not a filter**: the name is never "
+      "dropped, demoted or re-ranked for a high ratio - the reader is told, and "
+      "decides. `n/a` means the run sourced no guidance change for that name.")
     A("")
     A("## 3. What changed since the morning brief")
     A("")
