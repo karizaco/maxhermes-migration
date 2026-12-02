@@ -81,14 +81,35 @@ the right way to do it). Its own `rvol_trend` signal is mildly better ACCELERATI
 vs +0.57% DECELERATING), but DECELERATING is better at T+1 (+0.67% vs −0.04%). Neither tier
 ordering is monotonic — the ALERT tier is small and noisy and should not be read as the best.
 
-### 3.3 #09 tier-A / focus / master — the tiering works, the sample does not
+### 3.3 #09 tier-A / focus / master — the tiering works, and the BOOK ITSELF splits in two
 
 Tier-A beats focus beats master at T+1 (+1.00% / +0.47% / +0.09% vs SPY) and at T+5 on the
 MEDIAN (+1.37% / +0.44% / −1.62% absolute; 52.6% / 51.4% / 38.1% up). So the tighter subsets DO
 concentrate — but tier-A publishes ~5 names a day, and its T+5 MEAN is −1.14% because a handful
-of names blow through. **Freshness is the biggest single lever in this book**: names carried from
-an older session are −6.79% at T+5 against −2.06% for fresh ones (master), and −8.42% vs −0.59%
-(tier-A). A carried name should either be dropped or explicitly flagged as stale.
+of names blow through.
+
+**The sharper finding: splitting each book by the ORIGIN of the name splits it into a winner and
+a loser — and the winner is the setup cohort, not the book.**
+
+| book | cohort | n | T+1 vs SPY | beat% | T+5 vs SPY | beat% | screen-session move (median) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| master | setup+momentum | 2,444 | **+3.54%** | **69.2%** | **+3.25%** | **65.2%** | +0.00% |
+| master | momentum only | 1,687 | −1.09% | 40.4% | **−3.28%** | **36.1%** | **+6.10%** |
+| focus | setup+momentum | 112 | +1.42% | 59.8% | +0.09% | 52.3% | +10.30% |
+| focus | momentum only | 81 | −1.97% | 43.2% | +0.64% | 52.4% | +9.87% |
+| tier-A | setup+momentum | 45 | +1.28% | 62.2% | +1.54% | 58.3% | +12.73% |
+| tier-A | momentum only | 33 | −1.45% | 48.5% | +1.77% | 54.5% | +9.62% |
+
+The discriminator is the book's own `chg_pct_resolved` — **how much the name had already moved
+on the screen session**. In tier-A the median name had already risen **+12.07%** (84% of the book
+up, 66 of 81 up more than 4%). The names that had NOT already spiked are the ones that worked;
+the ones that had are the ones that gave it back. The same signal appears independently in the
+book's own setup flags: the 6 tier-A rows carrying one (wicky breakout / ATR shrink / MA
+shrink) are +2.68% at T+5 (66.7% up) against −0.43% (49.1% up) for the 55 unflagged rows.
+
+**Freshness is the other lever in this book**: names carried from an older session are −6.79% at
+T+5 against −2.06% for fresh ones (master), and −8.42% vs −0.59% (tier-A). A carried name should
+either be dropped or explicitly flagged as stale.
 
 ### 3.4 #17 in-play — a MOVER board, and the movers fade
 
@@ -156,11 +177,15 @@ it a large-cap book whose 5-day mean is mostly market.
 
 ## 4. Three cross-cutting findings
 
-1. **Every "state detector" book fades; every "setup" book held.** The books that select names
-   for HAVING MOVED — #17 in-play, #92 preopen, #08 gapper — are negative at 5 days on the long
-   side. The books that select a SETUP — #07 focus-rvol, the #09 long book — are the positive
-   ones. The fleet's screens are mostly state detectors, and a 5-day hold on a state-detected
-   mover is a fade bet. That is not a defect in the screens; it is a defect in READING them.
+1. **Every "state detector" book fades; every "setup" book held — and the same split runs
+   right through the #09 books themselves.** The books that select names for HAVING MOVED — #17
+   in-play, #92 preopen, #08 gapper — are negative at 5 days on the long side. The books that
+   select a SETUP — #07 focus-rvol, the #09 long book — are the positive ones. Inside the #09
+   master book the same split is worth **+3.25% vs SPY at T+5 for the setup cohort against
+   −3.28% for the momentum-only cohort (65.2% vs 36.1% beat rates, t=+7.33 vs −18.77)**. The
+   single predictor is how far the name had already moved on the screen session. The fleet's
+   screens are mostly state detectors, and a 5-day hold on a state-detected mover is a fade bet.
+   That is not a defect in the screens; it is a defect in READING them.
 2. **Three books rank their own tiers backwards** (tier A under TECH_WATCH at 15:50; ALERT under
    NEAR MISS at 09:45; BORDERLINE over BELOW at 08:30). In each case the top tier is the most
    extreme, and extremity is not what paid.
@@ -182,6 +207,8 @@ it a large-cap book whose 5-day mean is mostly market.
 | 7 | #08 gapper | demote BORDERLINE_TAPE_ONLY; it is the worst tier | −10.16% at T+5, n=9 |
 | 8 | #16 options flow | publish the bias tag as the headline, or stop publishing the names as a watchlist | both sides −4.28% |
 | 9 | #08 gapper | publish the gap CONFLICT count per book; 11 of 12 rows on 11-25 carried one | gaps move up to +5.61pp |
+| 10 | #09 tier-A / focus / master | **split each book by origin class** — publish the setup cohort as its own tier and label the momentum cohort as a fade watchlist | master book: setup +3.25% vs SPY at T+5 (65.2% beat, t=+7.33) vs momentum-only −3.28% (36.1% beat, t=−18.77) |
+| 11 | #09 book family | publish `chg_pct_resolved` (the screen-session move) on every row — it is the single best predictor of whether the name still has move left | tier-A median name had already risen +12.07%; 66 of 81 rows up more than 4% |
 
 ## 6. Caveats that matter
 
