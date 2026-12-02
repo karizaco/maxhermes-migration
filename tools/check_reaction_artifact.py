@@ -714,7 +714,11 @@ def check(path, reply_text=None):
                 "`Close 12.12, Chg % -7.69` against `Ref close 13.13` while the live "
                 "number was `Pre-mkt % -16.67`. A reader who takes the column as "
                 "today's move double-counts a return that already happened.")
-        if not re.search(r"us[- ]returnable|US-actionable|actionable rows", text, re.I):
+        # The SETTLEMENT leg (12:15 ET) publishes NO US rows by design - the US
+        # session is open - so the US-returnable statement is the SCHEDULED leg's
+        # rule. Holding the settlement leg to it would fail a conforming artifact
+        # (caught 2026-12-02, before the 12:15 ET fire).
+        if not is_settlement and not re.search(r"us[- ]returnable|US-actionable|actionable rows", text, re.I):
             failures.append(
                 "SECTIONS: the artifact does not say which rows are US-RETURNABLE. The "
                 "EU/UK rows are a MID-SESSION LIVE snapshot at 08:00 ET and the ASX/APAC "

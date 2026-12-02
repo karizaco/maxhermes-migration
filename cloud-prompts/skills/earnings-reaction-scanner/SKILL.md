@@ -44,7 +44,9 @@ Surfaces the price action that the pre-market brief missed: every name in the S&
 > measured on 2026-11-13, VIR read `Close 12.12, Chg % -7.69` against `Ref close 13.13 /
 > Ref asof 2026-11-11`, while the live number was `Pre-mkt % -16.67`. A reader who takes
 > the column as today's move double-counts a return that already happened.
-> (2) **The US-RETURNABLE set is the US tables only.** The EU/UK rows are a MID-SESSION LIVE
+> (2) **The US-RETURNABLE set is the US tables only — in the SCHEDULED artifact.** (The 12:15 ET
+> **settlement leg** publishes no US rows at all: the US session is open then. Do not put a
+> US-returnable statement in the settlement leg.) The EU/UK rows are a MID-SESSION LIVE
 > snapshot at 08:00 ET (the EU/UK session closes at 11:30 ET in winter) and the ASX/APAC rows
 > are closed-session rows; neither is a US-tradeable entry. Measured over the November runs,
 > the foreign rows read -4.25% at T+5 against -0.78% for the US-tradeable rows — the gap is
