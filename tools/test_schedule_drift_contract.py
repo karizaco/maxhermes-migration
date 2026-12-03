@@ -230,6 +230,62 @@ def main():
         results.append((FAIL, "a live routine missing from the ground truth was not flagged"))
 
     # ==============================================================================
+    # 2b. THE STALE-SNAPSHOT GUARD -- a historical input must never be the fleet
+    # ==============================================================================
+    # Measured 2026-12-03: the sandbox changed the shape of a persisted tool result on
+    # 2026-11-24 (<session>/<call>/chunks/*.txt -> <session>/<call>.txt) and the old
+    # tree was never deleted, so the guard's chunk glob still matched -- and matched a
+    # MONTH-OLD snapshot. The guard then reported four PHANTOM PROMPT-DRIFTs for
+    # routines whose deployed prompts were byte-identical to the repo.
+    #
+    # The scheduler always looks FORWARD, so a payload whose newest next_run is in the
+    # PAST is a historical record. That is a SEMANTIC test: a stale file's mtime can be
+    # rewritten, but the next_run it carries cannot be faked into the future.
+    now_ms = int(NOW * 1000)
+    future_tasks = [{"task_id": "1", "cron_name": "99-demo.md", "enabled": True,
+                     "next_run": now_ms + 7 * 24 * 3600 * 1000}]
+    past_tasks = [{"task_id": "1", "cron_name": "99-demo.md", "enabled": True,
+                   "next_run": now_ms - 7 * 24 * 3600 * 1000}]
+    stale_flag, stale_detail = sd.snapshot_is_stale(past_tasks, now_ms)
+    fresh_flag, fresh_detail = sd.snapshot_is_stale(future_tasks, now_ms)
+    if stale_flag and not fresh_flag:
+        results.append((PASS, "a snapshot whose next_run is in the past is declared STALE "
+                              f"({stale_detail})"))
+    else:
+        results.append((FAIL, "the staleness test does not bite (stale=%s, fresh=%s)"
+                              % (stale_flag, fresh_flag)))
+
+    # a payload with no next_run at all must NOT be declared stale on that evidence
+    no_signal, no_detail = sd.snapshot_is_stale(
+        [{"task_id": "1", "cron_name": "99-demo.md", "enabled": True}], now_ms)
+    if not no_signal:
+        results.append((PASS, "a payload without next_run is not declared stale on that "
+                              "evidence alone"))
+    else:
+        results.append((FAIL, "a payload without next_run was wrongly declared stale"))
+
+    # the resolver must find a file in EITHER layout, and must say which one it used
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        # the CURRENT layout: <session>/<call>.txt
+        cur_dir = root / "cur-session"
+        cur_dir.mkdir()
+        cur_file = cur_dir / "call-abc.txt"
+        cur_file.write_text(json.dumps(build_tasks()), encoding="utf-8")
+        # the LEGACY layout: <session>/<call>/chunks/000000.txt
+        leg_dir = root / "leg-session" / "call-def" / "chunks"
+        leg_dir.mkdir(parents=True)
+        leg_file = leg_dir / "000000.txt"
+        leg_file.write_text(json.dumps(build_tasks()), encoding="utf-8")
+        globs = (str(root / "*" / "*.txt"), str(root / "*" / "*" / "chunks" / "*.txt"))
+        found = sd.find_tool_results(globs)
+        if str(cur_file) in found and str(leg_file) in found:
+            results.append((PASS, "the resolver finds a persisted result in BOTH the current "
+                                  "and the legacy layout"))
+        else:
+            results.append((FAIL, f"the resolver missed a layout: found {found}"))
+
+    # ==============================================================================
     # 3. THE SPEC-DRIFT CHECK -- repo vs live, unreachable, and liveness
     # ==============================================================================
     with tempfile.TemporaryDirectory() as tmp:

@@ -126,7 +126,41 @@ GROUND_TRUTH_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "schedule-ground-truth.json")
 EXPECTED_TZ = "America/New_York"
 SESSION_MODE_DEFAULT = "new"
-DEFAULT_RUN_CHUNKS = "/workspace/.mavis/tool-results/*/*/chunks/*.txt"
+
+# ---------------------------------------------------------------------------
+# WHERE A PERSISTED TOOL RESULT LIVES
+# ---------------------------------------------------------------------------
+# The sandbox has used TWO layouts for the persisted result of a tool call:
+#
+#   legacy (pre-2026-11-24):  <session_id>/<call_id>/chunks/000000.txt
+#   current (2026-11-24+):    <session_id>/<call_id>.txt
+#
+# The layout changed on 2026-11-24 and NOTHING in the fleet noticed: the old
+# tree was never deleted, so a glob that only knows the legacy shape still
+# MATCHES -- and it matches the newest file of the OLD tree, which is a
+# MONTH-OLD snapshot. Measured 2026-12-03: cron #91's recipe picked the
+# 2026-11-23 chunk and reported four PHANTOM PROMPT-DRIFTs for routines whose
+# deployed prompts were byte-identical to the repo.
+#
+# So the finder must consider BOTH shapes, and it must be able to say WHICH
+# file it used.
+TOOL_RESULT_GLOBS = (
+    "/workspace/.mavis/tool-results/*/*.txt",              # current layout
+    "/workspace/.mavis/tool-results/*/*/chunks/*.txt",      # legacy layout
+)
+
+# The same two layouts hold the persisted `cron_read view=runs` results.
+DEFAULT_RUN_CHUNKS = TOOL_RESULT_GLOBS
+
+# A persisted `cron_read view=list` result is FRESH when the scheduler it
+# describes is still going to fire: the newest `next_run` it carries must be in
+# the future. A snapshot whose newest next_run is in the PAST was taken before
+# those fires happened -- it is a historical record, not the live fleet.
+#
+# This is a SEMANTIC test, not a file-timestamp test: a snapshot can be copied
+# around and its mtime rewritten, but the next_run it records cannot be faked
+# into the future by a stale file.
+STALE_SNAPSHOT_MARGIN_MS = 60 * 1000
 
 
 def _et_tz():
@@ -181,6 +215,110 @@ def _read_json(path):
         return json.loads(raw[start:end])
 
 
+def find_tool_results(globs=TOOL_RESULT_GLOBS, want='"tasks"'):
+    """Every persisted tool result on disk, newest first.
+
+    Considers BOTH the current and the legacy layout (see TOOL_RESULT_GLOBS).
+    `want` is a substring that identifies the payload we care about; a file
+    that does not contain it is some other tool's output.
+    """
+    found = []
+    for pattern in globs:
+        for path in glob.glob(pattern):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    head = fh.read(4096)
+            except OSError:
+                continue
+            if want and want not in head:
+                continue
+            try:
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            found.append((mtime, path))
+    found.sort(reverse=True)
+    return [path for _, path in found]
+
+
+def snapshot_is_stale(tasks, now_ms):
+    """Is this `cron_read view=list` payload a HISTORICAL snapshot?
+
+    The scheduler always looks forward: every enabled task it reports carries a
+    `next_run` in the future. A payload whose newest `next_run` is already in
+    the PAST was captured before those fires happened, so it describes the
+    fleet as it WAS -- and comparing it against the ground truth produces
+    findings about a fleet that no longer exists.
+
+    Measured 2026-12-03: the 2026-11-23 snapshot carried a newest next_run of
+    2026-11-29 (past), while the live one carried 2026-12-09 (future).
+
+    Returns (is_stale, detail).
+    """
+    newest = 0
+    for t in tasks:
+        if not isinstance(t, dict):
+            continue
+        try:
+            nr = int(t.get("next_run") or 0)
+        except (TypeError, ValueError):
+            continue
+        if nr > newest:
+            newest = nr
+    if newest == 0:
+        # No next_run at all: the payload does not carry the signal, so it is
+        # NOT declared stale on this evidence alone.
+        return False, "the payload carries no next_run, so its freshness is unknown"
+    if newest + STALE_SNAPSHOT_MARGIN_MS <= now_ms:
+        when = datetime.fromtimestamp(newest / 1000.0, _et_tz())
+        return True, (f"its newest next_run ({when.isoformat()}) is in the past, so it "
+                      f"is a historical snapshot, not the live fleet")
+    return False, f"its newest next_run is in the future, so it is the live fleet"
+
+
+def resolve_tasks_source(explicit=None, now_ms=None, globs=TOOL_RESULT_GLOBS):
+    """Pick the file that holds the LIVE `cron_read view=list` payload.
+
+    Prefers the explicitly-given file (the caller usually knows it), but if
+    that file turns out to be a HISTORICAL snapshot, the newest fresh one on
+    disk is used instead and the substitution is REPORTED.
+
+    Returns (path, tasks, note).
+    """
+    if now_ms is None:
+        now_ms = int(datetime.now(_et_tz()).timestamp() * 1000)
+
+    candidates = []
+    if explicit and os.path.exists(explicit):
+        candidates.append(explicit)
+    for path in find_tool_results(globs):
+        if path not in candidates:
+            candidates.append(path)
+
+    if not candidates:
+        raise FileNotFoundError("no persisted cron_read view=list result found on disk")
+
+    first_error = None
+    for path in candidates:
+        try:
+            tasks = load_tasks(path)
+        except Exception as exc:                       # noqa: BLE001
+            first_error = first_error or f"{path}: {type(exc).__name__}: {exc}"
+            continue
+        stale, detail = snapshot_is_stale(tasks, now_ms)
+        if not stale:
+            note = f"tasks source: {path} ({detail})"
+            if path != explicit:
+                note += " -- substituted because the requested file was a historical snapshot"
+            return path, tasks, note
+        if first_error is None:
+            first_error = f"{path}: {detail}"
+
+    raise ValueError(
+        "every persisted cron_read view=list result is a HISTORICAL snapshot "
+        f"(none describes the live fleet): {first_error}")
+
+
 def load_tasks(path):
     """Parse the saved `cron_read view=list` JSON.
 
@@ -204,9 +342,21 @@ def scan_run_chunks(pattern):
 
     A chunk is a tool-result artifact file. It counts as a run record when it
     parses as JSON and carries a "runs" array under "response".
+
+    `pattern` may be ONE glob or a SEQUENCE of them: the sandbox changed the
+    layout of a persisted tool result on 2026-11-24, so both shapes have to be
+    scanned or the run history is silently empty.
     """
+    patterns = (pattern,) if isinstance(pattern, str) else tuple(pattern)
     runs_by_task, files = {}, 0
-    for path in sorted(glob.glob(pattern)):
+    seen = set()
+    paths = []
+    for pat in patterns:
+        for path in glob.glob(pat):
+            if path not in seen:
+                seen.add(path)
+                paths.append(path)
+    for path in sorted(paths):
         try:
             doc = _read_json(path)
         except Exception:                               # noqa: BLE001
@@ -992,15 +1142,22 @@ def main():
                     help="per-URL timeout for the spec fetch (seconds)")
     args = ap.parse_args()
 
-    if not os.path.exists(args.tasks):
-        print(f"ERROR: no such file: {args.tasks}")
-        return 2
-
+    # The tasks payload is resolved, not merely opened: the caller's path may
+    # hold a HISTORICAL snapshot (see resolve_tasks_source), and comparing that
+    # against the ground truth yields findings about a fleet that no longer
+    # exists. Measured 2026-12-03: the recipe's chunk glob still matched the
+    # 2026-11-23 snapshot after the sandbox changed layout, and the guard
+    # reported four phantom PROMPT-DRIFTs.
     try:
-        tasks = load_tasks(args.tasks)
+        tasks_path, tasks, tasks_note = resolve_tasks_source(
+            args.tasks, now_ms=int(datetime.now(_et_tz()).timestamp() * 1000))
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}")
+        return 2
     except ValueError as exc:
         print(f"ERROR: {exc}")
         return 2
+    print(tasks_note)
     try:
         EXPECTED = load_ground_truth(args.ground_truth)
     except FileNotFoundError:

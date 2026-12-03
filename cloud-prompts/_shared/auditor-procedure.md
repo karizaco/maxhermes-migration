@@ -999,11 +999,28 @@ again.
 #    mcp_invoke  tool_name=cron_read  arguments={"view":"list","limit":100}
 #
 #    The payload is ~460 KB (29 tasks with their full prompts) and the tool TRUNCATES it.
-#    The FULL payload is persisted on disk under the tool-result artifact directory:
-#        /workspace/.mavis/tool-results/<session_id>/<tool_call_id>/chunks/*.txt
-#    Recover it from there - do NOT re-run cron_read and do NOT read it into your context:
-#        cat /workspace/.mavis/tool-results/<session_id>/<tool_call_id>/chunks/*.txt \
-#            > /workspace/.audit-tasks.json
+#    The FULL payload is persisted on disk under the tool-result artifact directory.
+#
+#    THE LAYOUT CHANGED on 2026-11-24 and the old tree was NOT deleted, so a path that
+#    names only the old shape still "works" -- it just finds a MONTH-OLD snapshot:
+#        legacy (pre-2026-11-24):  <session_id>/<tool_call_id>/chunks/*.txt
+#        current (2026-11-24+):    <session_id>/<tool_call_id>.txt
+#    Recover it from there - do NOT re-run cron_read and do NOT read it into your context.
+#    Search BOTH shapes, newest first:
+#        CHUNK=""
+#        for f in $(ls -t /workspace/.mavis/tool-results/*/*.txt \
+#                      /workspace/.mavis/tool-results/*/*/chunks/*.txt 2>/dev/null | head -40); do
+#          if grep -q '"tasks"' "$f" 2>/dev/null; then CHUNK="$f"; break; fi
+#        done
+#        cp "$CHUNK" /workspace/.audit-tasks.json
+#    Then confirm it parses AND is LIVE (the scheduler looks forward, so a payload whose
+#    newest next_run is in the PAST is a historical record, not the current fleet):
+#        python3 -c "import json,datetime;d=json.load(open('/workspace/.audit-tasks.json'));\
+#                    ts=d['response']['tasks'];\
+#                    print('tasks:',len(ts),'newest next_run:',\
+#                    datetime.datetime.fromtimestamp(max(int(t.get('next_run') or 0) for t in ts)/1000),\
+#                    'LIVE' if max(int(t.get('next_run') or 0) for t in ts) > \
+#                    datetime.datetime.now(datetime.timezone.utc).timestamp()*1000 else 'STALE')"
 #    Then confirm it parses:
 #        python3 -c "import json;d=json.load(open('/workspace/.audit-tasks.json'));\
 #                    print('tasks:',len(d['response']['tasks']))"

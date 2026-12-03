@@ -106,8 +106,21 @@ to a file on disk. Find it and parse it:
 # Pick the chunk that actually contains the cron_read output. `ls -t | head -1` is NOT safe:
 # the newest tool-result file may belong to some other tool, and the detector then aborts on
 # unparseable input. Search for a chunk containing a "tasks" array instead.
+#
+# BOTH PERSISTED LAYOUTS MUST BE SEARCHED. The sandbox changed the shape of a persisted tool
+# result on 2026-11-24: it used to be <session_id>/<call_id>/chunks/000000.txt and is now
+# <session_id>/<call_id>.txt. The old tree is NOT deleted, so a glob that only knows the old
+# shape still MATCHES -- and it matches the newest file of the OLD tree, which can be a
+# MONTH-OLD snapshot of the fleet.
+#
+# MEASURED 2026-12-03 (this exact recipe, before the fix): it picked the 2026-11-23 chunk and
+# the guard reported FOUR PHANTOM PROMPT-DRIFTs (#04, #15b, #26, #92b) for routines whose
+# deployed prompts were byte-identical to the repo. The phantom looked exactly like the real
+# 2026-12-02 #04 contract break, because the stale snapshot PREDATES the contract bump. A
+# stale input is a CLAIM, not a result.
 CHUNK=""
-for f in $(ls -t /workspace/.mavis/tool-results/*/*/chunks/*.txt 2>/dev/null | head -20); do
+for f in $(ls -t /workspace/.mavis/tool-results/*/*.txt \
+              /workspace/.mavis/tool-results/*/*/chunks/*.txt 2>/dev/null | head -40); do
   if grep -q '"tasks"' "$f" 2>/dev/null; then CHUNK="$f"; break; fi
 done
 if [ -z "$CHUNK" ]; then
@@ -115,8 +128,34 @@ if [ -z "$CHUNK" ]; then
 else
   echo "chunk: $CHUNK"
   wc -c "$CHUNK"
+  # PROVE the chunk is the LIVE fleet and not a historical snapshot: the scheduler always
+  # looks forward, so a payload whose newest next_run is in the PAST was taken before those
+  # fires happened. This check is what catches a stale chunk, and it is the reason the guard
+  # can be trusted to report drift at all.
+  python3 - "$CHUNK" <<'PY'
+import json, sys, datetime
+raw = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+d = json.loads(raw)
+tasks = d.get("response", {}).get("tasks") or d.get("tasks") or []
+now = datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000
+newest = max((int(t.get("next_run") or 0) for t in tasks), default=0)
+if newest == 0:
+    print("WARNING: the payload carries no next_run -- freshness cannot be proven")
+elif newest < now:
+    when = datetime.datetime.fromtimestamp(newest/1000, datetime.timezone.utc)
+    print(f"STALE SNAPSHOT: the newest next_run is {when.isoformat()} (in the past) -- "
+          "this file is a HISTORICAL record, not the live fleet")
+else:
+    print("chunk is fresh: newest next_run is in the future")
+PY
 fi
 ```
+
+**If the chunk is stale, the detector substitutes the live one and says so** — its first
+output line names the file it actually used (`tasks source: <path> ...`). Read that line. If it
+says `substituted`, the chunk you found was historical and the check still ran against the
+live fleet; if it says every result on disk is historical, the check could not run and the
+reply must say so rather than claim a clean fleet.
 
 If `.mavis/tool-results` is not present in this sandbox, fall back to calling `cron_read` with
 `view:"detail"` and one `task_id` per routine (see the task list in the ground-truth file) and
