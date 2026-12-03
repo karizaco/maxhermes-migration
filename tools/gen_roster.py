@@ -41,6 +41,7 @@ ARTIFACTS = {
  "15b-earnings-reaction-settlement": ("earnings/{date}-reactions-settled.md", "earnings", "-reactions-settled.md"),
  "16-unusual-options-flow-daily": ("options-flow/{date}.md", "options-flow", ".md"),
  "17-us-stocks-in-play": ("us-stocks-in-play/{date}.md", "us-stocks-in-play", ".md"),
+ "17b-us-stocks-in-play-settlement": ("us-stocks-in-play/{date}-settled.md", "us-stocks-in-play", "-settled.md"),
  "19-earnings-reminder-daily": ("earnings/{date}-reminders.md", "earnings", "-reminders.md"),
  "20-eod-watchlist-csv-snapshot": ("us-eod/{date}.csv", "us-eod", ".csv"),
  "22-weekly-market-recap-preview": ("weekly/{date}-preview.md", "weekly", "-preview.md"),

@@ -1011,3 +1011,143 @@ KEYED but not STAMPED will be replayed. Every resumable artifact in a fleet that
 day needs the session in the key, not only the identifier. The engine's capability marker was
 bumped to `OPEN_0950_PULL_V3` so a cached V2 copy cannot win the skill's fetch ladder — a V2
 engine in a dirty output directory is exactly the defect above.
+# cron #17 us-stocks-in-play - the 2026-12-02 pre-close board published a FLOOR as a SETTLED number
+
+Measured 2026-12-03 on the 2026-12-02 pre-close board. Four defects, all of them SILENT: the
+board was structurally valid, the contract checker passed it, and it was wrong in the way that
+matters most - it told the reader a number was settled when it was a lower bound.
+
+## The headline defect: the session volume is a floor, and the board called it settled
+
+The pre-close slot fires at 15:50 ET and reads the Yahoo daily bar at ~16:02 ET. **The closing
+PRINT lands at the bell; the closing AUCTION VOLUME does not.** The daily bar read at 16:02
+is still consolidating:
+
+| Measure | Yahoo @16:02 / the settled volume (2026-12-02, 764 names) |
+|---|---|
+| median | **0.964** |
+| p10 | **0.796** |
+| worst (PBT) | **0.061** |
+
+**The published CLOSE is fine** - median **0.00000%** from the settled close, p90 0.10% - because
+the closing print itself lands at the bell. **The VOLUME is not**, and `RVol` divides that
+volume by a fixed denominator, so an understated numerator understates `RVol`.
+
+**The consequence on the 2026-12-02 board: 72 of 772 published names changed tier** on the
+settled volume:
+
+- **71 Tier B -> TECH_WATCH** - published as "moved with no catalyst and BELOW-NORMAL VOLUME"
+  when they were at or above normal volume (WYFI 0.98 -> 1.02, PBT 0.78 -> 12.88);
+- **1 Soft-A -> Tier A** (DLX, RVol 1.95 -> 2.22).
+
+The front-matter counts moved with them: **Tier B 441 -> 370, TECH_WATCH 281 -> 352, Tier A
+17 -> 18**. The board headline claim - the tradeable/technical imbalance - was wrong by 9-19%.
+
+**The data was never wrong; the READ TIMING was.** A **T+1 re-pull of the same Yahoo endpoint**
+returns the settled number: measured 2026-12-02, the ratio to the polygon-io settled volume was
+**1.0000** on every tail name checked (PBT, GEO, TRP, BMO, CRL, LII, RNG, TDS).
+
+## Why the pre-close slot CANNOT fix this itself
+
+The closing auction keeps consolidating for roughly an hour after the bell. Measured 2026-11-18
+(the settle-watch log): the Yahoo daily bar volume was **still changing at 22:00Z = 17:00 ET**, 52
+minutes after the bell, with SPY going 40.6m -> 48.5m -> 50.4m shares. And the session own
+`polygon-io grouped_daily` bar **is not published upstream at that hour either** - probed across
+a 52-minute window on 2026-11-18 it never arrived, while the SAME request for the previous
+session succeeded.
+
+**So the settled volume arrives AFTER the board, and the correction is its own routine.**
+Cron **#17b `us-stocks-in-play-settlement`** fires at **17:10 ET** - after the measured
+consolidation window and clear of cron #16 (16:35) and cron #23 (22:30). It publishes
+`us-stocks-in-play/<date>-settled.md`, its own artifact, and logs **its own fuel-log line with
+its own slot (`settled`)** - it never adds a second `(date, preclose)` pair, which is the
+duplicate measured on 2026-11-15.
+
+## The second defect: the "no usable settled bar" count was 265x too big
+
+The board Source health reported **"3,183 of the 5,895 trigger-set names carry no usable
+settled bar"**. Measured 2026-12-02:
+
+- **3,171 of them (99.6%) traded BELOW the $2m floor** and could never have been published;
+- **0 of them failed to trade** - every one printed a volume on the scanner;
+- **leveraged/inverse ETFs are excluded BEFORE pricing**, not lost in it - 414 of them sit in the
+  raw trigger set and never reach the bar pull.
+
+**The real hole was 12 names.** The largest was **SNDK (Sandisk) - $10.5bn of turnover,
+-4.05%**, which would have been **#1 in TECH_WATCH by turnover and #2 of 772 overall**. It was
+missed because the Yahoo 1-month series had a gap (bars on 11-18, 11-19, 12-02) so no prior
+close could be derived. **A $10bn mover missing from the board is the whole cost of the hole.**
+
+**Report the hole as it is**: the count of trigger names that CLEARED THE FLOORS but could not be
+priced, and then name them.
+
+## The third defect: the pull was 78% waste
+
+The pre-close slot pulled the Yahoo daily bar for every trigger-set name - 5,895 names, 3,183 of
+which could not be priced and 12 of which were worth publishing. A pre-filter on the scanner
+`close x volume` at **$100k** cuts the pull by **67-72%** and loses **ZERO** published names:
+
+| Cut | Pull (12-02) | Pull (12-01) | Published names lost |
+|---|---|---|---|
+| no cut | 5,895 | 6,497 | - |
+| **>= $100k** | **1,646 (-72%)** | **2,142 (-67%)** | **0** |
+| >= $300k | 1,319 (-78%) | 1,704 (-74%) | 0 |
+
+The **minimum scanner turnover of a name that was actually published** was **$1.13m (12-02)** and
+**$1.46m (12-01)** - a >10x margin over the $100k cut. The $2m *settled* floor is a
+dollar-volume floor, so a name whose *scanner* turnover is under $100k cannot have cleared it.
+
+**The pre-filter is a DISCLOSED cut**: the artifact states the threshold, the size of the cut and
+the count of names the cut removed that WOULD have cleared the floors (zero on both measured
+sessions).
+
+## The fourth defect: the exclusion pattern, and a trap in it
+
+The preferred/depositary pattern misses the **abbreviated** forms the scanner actually uses - the
+description says **"Depositary Shs"** and **"Pfd"**, not "Shares" and "Preferred". **626
+preferred/depositary names leaked through** and each consumed a Yahoo request that returned HTTP
+404.
+
+**But the fix has a trap, and it is a $29bn one.** A naive Pfd-pattern drops **BBD**, **ITUB** and
+**GGB** - Banco Bradesco ($29.4bn mcap, 41m shares), Itau Unibanco ($87.3bn, 21m shares) and
+Gerdau ($8.6bn, 20m shares) - because the scanner **mislabels a COMMON foreign ADR as a
+preferred one**. The open slot `is_preferred` has the same defect: its suffix test
+catches "... ADR Pfd".
+
+**The discriminator:** a foreign ADR line is KEPT even when its description says "Pfd"; only a
+**DOMESTIC** preferred/depositary class is excluded. The pattern needs the **negative lookbehind**
+on "American " so an ordinary ADR (Sponsored American Depositary Shares) survives.
+
+## What changed
+
+| Change | Where | Measured |
+|---|---|---|
+| The pre-close slot gets a REAL ENGINE (`PRECLOSE_1550_PULL_V1`) - it had none, so every fire re-implemented the procedure from prose | `tools/preclose_1550_pull.py` | 39 selftest checks |
+| The scanner-turnover pre-filter | same | -72% pull, 0 published names lost |
+| The residual priced from the MCP bridge (it covered **176 of 176** of the genuinely-missed names; close median 0.0000% vs settled) and the prior close derived from the scanner own change column (matched polygon to the cent on SNDK, QSPC, TGHL, RMTX) | same | recovers SNDK |
+| The ADR-aware preferred exclusion | same | 672 excluded before pricing |
+| The volume published as a FLOOR, and the tier gates carry a **one-sided** tolerance band | same + `SKILL.md` | 0 names promoted on a hair; 61 of the 72 movers flagged AT-GATE |
+| The settlement correction as its own routine | `tools/preclose_settled.py`, `cloud-prompts/cron-prompts/17b-us-stocks-in-play-settlement.md` | resolves the AT-GATE names |
+| The contract enforces it (`in-play-artifact-v6`) | `tools/check_in_play_artifact.py`, `tools/test_in_play_contract_v6.py` | 10 fault-injection checks |
+
+### The tolerance band is ONE-SIDED, and that is the whole point
+
+The published `RVol` is a **floor**, so the settled volume can only revise it **UP** - it can
+carry a name **over** a gate and never down. A symmetric band would let the settled volume push
+a name *below* a gate it has already cleared, which is the error the band exists to prevent.
+
+`GATE_TOLERANCE` = **0.20**, sized on the **measured uplift envelope**, not on a nominal 5%: among
+names published in [0.7, 1.0) the uplift (settled / published `RVol`) has a **p90 of 1.242**
+and a p95 of 1.289, so a name published 20% under the gate is inside the envelope the settled
+volume can reach. A **5% band catches only 30 of the 72** movers; **20% catches 61** and
+promotes **0** names wrongly. The names that move farther than the band (PBT published 0.78
+against a settled 12.88) are outliers, and the **settlement pass** resolves them.
+
+## A rule the fleet keeps relearning
+
+**A threshold on a number that is not yet final is not a tier gate - it is a guess.** The same
+rule as the 2026-11-18 stale-cache defect: a rule that reads a value at the wrong moment is
+indistinguishable from a rule that reads it at the right moment, unless the value is
+**re-read** and the two are compared. The 15:50 board publishes the floor; the 17:10 routine
+publishes the settled figure; **neither one is wrong, and a reader who acts on the first without
+knowing the second is.**

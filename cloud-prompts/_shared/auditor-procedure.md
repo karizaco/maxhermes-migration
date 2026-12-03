@@ -287,6 +287,7 @@ before this run; otherwise it is `not_due` and is not a gap.
 | 20-eod-watchlist-csv | `0 16 * * 1-5` | `us-eod/{date}.csv` | Mon-Fri |
 | 05-eod-international-daily | `30 16 * * 1-5` | `international-eod/{date}` | Mon-Fri |
 | 16-unusual-options-flow | `35 16 * * 1-5` | `options-flow/{date}.md` | Mon-Fri |
+| 17b-us-stocks-in-play-settlement | `10 17 * * 1-5` | `us-stocks-in-play/{date}-settled.md` | Mon-Fri |
 | 22-weekly-market-recap-preview | `47 17 * * 0` | `weekly/{date}-preview.md` | Sun |
 | 09-daily-sweep-18:30 | `30 18 * * 1-5` | `daily-screens/{date}/daily-sweep.md` | Mon-Fri |
 | 23-agentic-post-market-brief | `30 22 * * 1-5` | `daily-briefs/{date}-post-market.md` | Mon-Fri |

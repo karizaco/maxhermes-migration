@@ -58,6 +58,10 @@ TASKS = {
     "15b-earnings-reaction-settlement.md":      ("462188555329817", "15 12 * * 1-5"),
     "16-unusual-options-flow-daily.md":         ("457305357095000", "35 16 * * 1-5"),
     "17-us-stocks-in-play.md":                  ("457954144674016", "50 9,15 * * 1-5"),
+    # Added 2026-12-03: the #17b SETTLEMENT slot - the pre-close board
+    # publishes the session VOLUME as a floor (the 16:02 ET read is still consolidating),
+    # and the settled figure only exists after the auction consolidates.
+    "17b-us-stocks-in-play-settlement.md":      ("470004422656102", "10 17 * * 1-5"),
     "19-earnings-reminder-daily.md":            ("457569978294401", "0 6 * * 1-5"),
     "20-eod-watchlist-csv-snapshot.md":         ("457172664209610", "0 16 * * 1-5"),
     "22-weekly-market-recap-preview.md":        ("457956577145214", "47 17 * * 0"),

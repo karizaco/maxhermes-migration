@@ -142,6 +142,11 @@
       "schedule": "50 9 * * 1-5",
       "timezone": "America/New_York",
       "session_mode": "new"
+    },
+    "17b-us-stocks-in-play-settlement.md": {
+      "schedule": "10 17 * * 1-5",
+      "session_mode": "new",
+      "timezone": "America/New_York"
     }
   },
   "spec_contracts": {
@@ -281,6 +286,11 @@
         "spec_path": "cloud-prompts/_shared/preopen-capture.md",
         "bundle": "cloud-prompts/_shared",
         "marker": "PROCEDURE_VERSION"
+      },
+      "17b-us-stocks-in-play-settlement.md": {
+        "bundle": "tools",
+        "marker": "PRECLOSE_SETTLED_V1",
+        "spec_path": "tools/preclose_settled.py"
       }
     }
   }

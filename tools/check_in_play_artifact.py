@@ -29,13 +29,14 @@ import os
 import re
 import sys
 
-CONTRACT_VERSION = "in-play-artifact-v5"
+CONTRACT_VERSION = "in-play-artifact-v6"
 # A board published under an OLDER contract is GRANDFATHERED: it is checked against the
 # rules that were in force when it was written. A checker that fails a historical board
 # for a rule that post-dates it is a false alarm, and the fleet's auditors treat those as
 # findings — so the marker decides which rule set applies.
 LEGACY_CONTRACT_VERSIONS = ("in-play-artifact-v1", "in-play-artifact-v2",
-                            "in-play-artifact-v3", "in-play-artifact-v4")
+                            "in-play-artifact-v3", "in-play-artifact-v4",
+                            "in-play-artifact-v5")
 
 
 def ver_at_least(ver, target):
@@ -71,6 +72,21 @@ SLOTS = ("open", "preclose")
 # never drops a row — the verdict still reads held/faded/reverse, and the give-back
 # tells the reader how fast the gap is going. Measured 2026-12-02: GTLB was +14.33% on a
 # +22.66% open - 36.8% given back - while the verdict still read held.
+# The v6 columns (2026-12-03): the AT-GATE tier status and the tier the name is
+# PUBLISHED in. The 15:50 board's RVol is a FLOOR (the session volume is still
+# consolidating when the board is written), so a name whose published RVol sits within
+# the tolerance band BELOW a gate is published AT-GATE in the lower tier and the
+# settlement pass resolves it. The CSV carries the status so a reader can see which
+# names are unsettled without re-deriving the rule.
+V6_CSV_COLS = {
+    "open": [
+        ("tier_gate_status",),
+    ],
+    "preclose": [
+        ("tier_gate_status",),
+    ],
+}
+
 V5_CSV_COLS = {
     "open": [
         ("gap_given_back_pct", "gap_given_back"),
@@ -484,7 +500,12 @@ def check_md(path, slot, csv_rows=None):
     # lost to TECH_WATCH (-0.25%). The board is a MOVER board: a name in it has
     # already moved, and a 5-day hold gives the move back. So a v4 board must say
     # so - otherwise the tier names read as a quality ranking and they are not one.
-    if got == CONTRACT_VERSION:
+    # The 5-day expectation has been required since v4, so it applies to EVERY board
+    # from v4 onwards - not only to the board carrying the CURRENT marker. Pinning it
+    # to CONTRACT_VERSION meant that bumping the marker DROPPED the rule from every
+    # v4/v5 board, which is exactly the "a marker bump must never silently DROP a
+    # rule" failure the version helpers exist to prevent.
+    if ver_at_least(got, "in-play-artifact-v4"):
         if re.search(r"5[- ]day expectation", alltext, re.I):
             ok("the artifact states its 5-day expectation")
         else:
@@ -493,6 +514,42 @@ def check_md(path, slot, csv_rows=None):
                 "(-2.05% at T+5) beat Tier A (-3.45%) and Soft-A (-4.01%). Publish a line "
                 "beginning '5-day expectation:' saying what a 5-day hold on this board is "
                 "expected to do.")
+    # --- 2c. the v6 rules: the VOLUME IS A FLOOR, and the AT-GATE status ------
+    # Measured 2026-12-02: the session volume read at ~16:02 ET is a FLOOR (median
+    # 0.964 of the settled volume, p10 0.796) and 72 of 772 published names changed
+    # tier on the settled volume. A board that publishes those numbers as SETTLED is
+    # asserting something it cannot support, so from v6 the pre-close board must say
+    # so - and must not quietly inherit the old accounting of the unpriced names.
+    if ver_at_least(got, "in-play-artifact-v6") and slot == "preclose":
+        # The label must be about the SESSION VOLUME and its STATUS - a loose
+        # "volume ... floor" pattern also matches unrelated text like "772 names
+        # cleared the dollar-volume floor", which is not a claim about the volume
+        # being unsettled.
+        _floor = re.compile(r"(session|closing-auction|auction)[^.]{0,60}\bvolume[^.]{0,40}\b(is|as)[^.]{0,20}\b(a |an )?(floor|lower bound)\b|\bvolume[^.]{0,40}\b(is|was)[^.]{0,20}\b(not settled|not final|still consolidating|not yet settled)\b|\b(not settled|not final|still consolidating|not yet settled)[^.]{0,30}\bvolume\b|\bvolume[^.]{0,60}\b(lower bound|floor)[^.]{0,60}\b(settled|auction)\b", re.I)
+        if _floor.search(alltext):
+            ok("the artifact states that the session volume is a FLOOR, not a settled figure")
+        else:
+            bad("the artifact does NOT state that the session volume is a floor. The "
+                "session volume read at ~16:02 ET is a lower bound (measured 2026-12-02: "
+                "median 0.964 of the settled volume, p10 0.796) and 72 of 772 published "
+                "names changed tier on the settled numbers. Publishing those numbers as "
+                "settled asserts something the board cannot support.")
+
+        # the AT-GATE count must be visible when there are AT-GATE names
+        if csv_rows:
+            at_gate = [r for r in csv_rows
+                       if (r.get("tier_gate_status") or "").strip().upper() == "AT_GATE"]
+            if at_gate:
+                if re.search(r"at[- ]gate", alltext, re.I):
+                    ok(f"the artifact names the AT-GATE status ({len(at_gate)} name(s) "
+                       "sit within the tolerance band of a tier gate)")
+                else:
+                    bad(f"the CSV carries {len(at_gate)} AT-GATE name(s) but the artifact "
+                        "never mentions AT-GATE. A name whose published RVol sits within "
+                        "the band below a gate is published in the lower tier because the "
+                        "settled volume can carry it over - the reader must be told which "
+                        "names those are.")
+
     # --- 3. the pace band must be published WITH the pace numbers --------------
     # The pace measure belongs to the OPEN slot only. The pre-close board's measure
     # is RVol, and the band is a property of the opening-share regime, not of RVol.
@@ -956,6 +1013,8 @@ def check_csv(path, slot, version=None):
     # published under v4 (or earlier) predates them and is grandfathered against them.
     if ver_at_least(version, "in-play-artifact-v5"):
         groups += list(V5_CSV_COLS.get(slot, ()))
+    if ver_at_least(version, "in-play-artifact-v6"):
+        groups += list(V6_CSV_COLS.get(slot, ()))
     for group in groups:
         if not any(c in cols for c in group):
             missing.append(" / ".join(group))
