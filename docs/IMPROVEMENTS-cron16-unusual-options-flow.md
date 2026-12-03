@@ -553,3 +553,56 @@ grep -c 'column_contract: expiry-column-v1' <artifact>
 
 A skill-spec change and a `_shared/` file change are both fetched at run time, so this reaches
 the next fire **with no `cron_update` and no prompt drift**.
+
+## 2026-12-03 — the headline's population label rendered as "?" (engine layout fix)
+
+**Measured on the 2026-12-03 fire.** The artifact's headline line read:
+
+> **Bias: CALL** (put/call 0.43 on the **?-name** book; series book CALL, put/call 0.47).
+
+The name count was a literal question mark. The cause is in
+`cloud-prompts/_shared/relvol_screen.py`, in the headline writer:
+
+```python
+f"{wide_stats.get('n', '?')}-name book; ..."
+```
+
+`slice_stats()` builds the slice dictionary with the keys `rows`, `c`, `p`, `ratio` and
+`tag` — it has **no `n` key**, so `wide_stats.get('n', '?')` always falls through to the
+default and the headline published "?" on every fire since the wide book was added
+(2026-11-06). The population was never wrong in the numbers: the front matter
+(`wide_book_universe: the 62-name relative-screen universe`), the wide-book section header and
+the wide-book table all named it correctly. Only the headline sentence lost it.
+
+**Why it matters.** The headline is the first ratio a reader meets, and the fleet rule is that
+**every published ratio names its population**. "put/call 0.43 on the ?-name book" is exactly
+the unreadable shape the rule exists to prevent — and it is the one place the rule could not be
+machine-checked, because the checker only asserts the front matter and the section headers.
+The 2026-12-03 artifact was regenerated after the fix and reads "put/call 0.43 on the 62-name
+relative-screen universe book".
+
+**The fix** (one line, in `relvol_screen.py`):
+
+```python
+f"{len(names)}-name relative-screen universe book; series book {leg_stats['tag']}, put/call "
+```
+
+`len(names)` is the count of underlyings that actually got a chain — the same value the wide
+book's section header and its table row already use, so the three now agree by construction
+rather than by coincidence.
+
+**Why the markers do not move.** `ENGINE_REV` stays 2 and the capability markers
+(`RELVOL_SCREEN_V2`, `FLOOR_DISCLOSURE_V1`, `CBOE_API_HOST_V1`) are unchanged: this is a
+**layout-only** change that produces **identical numbers**, so a stale rev-2 copy differs from
+the fixed copy only in that one string — and the artifact is regenerated either way. Bumping
+the rev would require a prompt redeploy (the deployed prompt's fetch ladder demands the literal
+string `ENGINE_REV=2`), and a rev-3 file would be rejected on all three fetch URLs, silently
+demoting the headline relative screen to the legacy 8-name fallback. Do not bump the rev for a
+layout fix.
+
+### How to verify
+
+```bash
+grep -n "name relative-screen universe book" cloud-prompts/_shared/relvol_screen.py
+python3 cloud-prompts/_shared/relvol_screen.py --self-test   # bias-tag guard
+```

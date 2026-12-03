@@ -855,7 +855,7 @@ def main():
     # ranks UNUSUAL FLOW, not direction. So the headline must carry the bias tag
     # and say what the book is, or a reader takes it as a long/short list.
     W(f"**Bias: {wide_stats['tag']}** (put/call {wide_stats['ratio']:.2f} on the "
-      f"{wide_stats.get('n', '?')}-name book; series book {leg_stats['tag']}, put/call "
+      f"{len(names)}-name relative-screen universe book; series book {leg_stats['tag']}, put/call "
       f"{leg_stats['ratio']:.2f}). **This book ranks UNUSUAL FLOW, not direction.** "
       f"The names are not a long list and not a short list — measured over the "
       f"November runs the call side and the put side both fell, so the direction has "
