@@ -1243,7 +1243,13 @@ def build_csv_rows(results: dict, tv_by: dict, enrichment: dict,
             "n_stylists": c.get("n_stylists"),
             "origins": "|".join(origins),
             "origin_class": origin_class(origins),
-            "already_moved_pct": _num(screen_chg),
+            # A MISSING screen-session change must be None, not "". The renderer
+            # does float(_r["already_moved_pct"]) behind only an `is not None`
+            # guard, so "" passed the guard and raised ValueError("could not
+            # convert string to float: ''"). The CSV writer renders None as an
+            # empty cell, so None is the right representation of a missing value.
+            "already_moved_pct": (round(float(screen_chg), 2)
+                                  if screen_chg is not None else None),
             "source": c.get("source"),
             "data_as_of": c.get("data_as_of"),
             "data_date": t1_date,
@@ -1290,7 +1296,8 @@ def build_csv_rows(results: dict, tv_by: dict, enrichment: dict,
 def csv_columns(cron_date: str, t1_date: str) -> list[str]:
     """The CSV schema, with the dated close columns named for THIS run."""
     cols = [
-        "symbol", "stylists", "n_stylists", "origins", "source", "data_as_of",
+        "symbol", "stylists", "n_stylists", "origins", "origin_class",
+        "already_moved_pct", "source", "data_as_of",
         "data_date", "screen_close_resolved", "chg_pct_resolved",
         "today_close", "today_change", "today_volume",
         f"close_{cron_date}", f"chg_pct_{cron_date}",
@@ -1678,8 +1685,15 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
     for _r in (csv_rows or {}).values():
         _k = _r.get("origin_class") or "other"
         _comp[_k] = _comp.get(_k, 0) + 1
-    _moved = [float(_r["already_moved_pct"]) for _r in (csv_rows or {}).values()
-              if _r.get("already_moved_pct") is not None]
+    _moved = []
+    for _r in (csv_rows or {}).values():
+        _am = _r.get("already_moved_pct")
+        if _am is None or _am == "":
+            continue
+        try:
+            _moved.append(float(_am))
+        except (TypeError, ValueError):
+            continue
     lines += [
         "",
         "## How to read this book — what each name had ALREADY done",
@@ -1729,6 +1743,8 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
         if _ns < 2:
             continue
         _am = _r.get("already_moved_pct")
+        if _am is None or _am == "":
+            _am = None
         _setup.append((_am if _am is not None else 1e9, _sym, _am))
     _setup.sort()
     if _setup:
@@ -2017,6 +2033,48 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
 
 # --------------------------------------------------------------- the checker
 
+PARABOLIC_CSV_BRANCH = {
+    "short-candidates.csv": "E_qullamaggie_5d_gainers",
+    "long-reversal-candidates.csv": "F_qullamaggie_5d_losers",
+}
+
+
+def check_parabolic_csvs(out_dir: Path, results: dict) -> list[str]:
+    """The two parabolic books: they must carry m1, and they may be EMPTY.
+
+    An EMPTY parabolic book is a legitimate outcome when the branch itself
+    published rows_passing == 0 — the gate simply found no name. Measured
+    2026-12-03: F_qullamaggie_5d_losers passed 0 names (the worst 5-session
+    loser was PCVX at -19.47%, short of the -25% floor), and a blanket
+    "has no rows" clause failed a run that was otherwise complete.
+
+    The clause must therefore key off the BRANCH's own coverage, not off a
+    hard-coded row count — and a non-empty book whose branch published rows
+    is still a failure.
+    """
+    failures: list[str] = []
+    for f, branch in PARABOLIC_CSV_BRANCH.items():
+        p = out_dir / f
+        if not p.exists():
+            continue
+        rows = list(csv.DictReader(open(p, newline="", encoding="utf-8")))
+        bc = (results.get("screen_coverage") or {}).get(branch) or {}
+        passed = bc.get("rows_passing")
+        if rows:
+            if "m1_5d_move_pct" not in rows[0]:
+                failures.append(f"{f} does not carry m1 — the defining metric")
+            if not all(r.get("m1_5d_move_pct") for r in rows):
+                failures.append(f"{f} has a row with no m1")
+            continue
+        if passed not in (0, None):
+            failures.append(f"{f} has no rows but its branch {branch} published "
+                            f"rows_passing {passed} — the book was truncated")
+        if p.stat().st_size == 0:
+            failures.append(f"{f} is empty AND has no header row — it must "
+                            f"still publish its schema")
+    return failures
+
+
 def check_artifact(out_dir: Path, cron_date: str, t1_date: str) -> list[str]:
     """The artifact contract, asserted.
 
@@ -2187,17 +2245,7 @@ def check_artifact(out_dir: Path, cron_date: str, t1_date: str) -> list[str]:
         need(marker not in text, f"{f} still carries a stub marker")
 
     # --- the parabolic CSVs carry their defining metric ----------------------
-    for f in ("short-candidates.csv", "long-reversal-candidates.csv"):
-        p = out_dir / f
-        if not p.exists():
-            continue
-        rows = list(csv.DictReader(open(p, newline="", encoding="utf-8")))
-        need(len(rows) > 0, f"{f} has no rows")
-        if rows:
-            need("m1_5d_move_pct" in rows[0],
-                 f"{f} does not carry m1 — the defining metric")
-            need(all(r.get("m1_5d_move_pct") for r in rows),
-                 f"{f} has a row with no m1")
+    failures.extend(check_parabolic_csvs(out_dir, results))
 
     return failures
 
