@@ -323,6 +323,7 @@ for _addp in $ADD_ALL; do
     macro-calendar/*-week-ahead.md) _NN=14; _NM=macro-calendar-week-ahead ;;
     ntrt/*) _NN=25; _NM=ntrt-gap-brief-daily ;;
     options-flow/*) _NN=16; _NM=unusual-options-flow-daily ;;
+    us-stocks-in-play/*-settled.md) _NN=17b; _NM=us-stocks-in-play-settlement ;;
     us-stocks-in-play/*) _NN=17; _NM=us-stocks-in-play ;;
     us-eod/*) _NN=20; _NM=eod-watchlist-csv-snapshot ;;
     international-eod/*) _NN=05; _NM=eod-international-daily ;;

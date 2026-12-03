@@ -1,0 +1,177 @@
+# IMPROVEMENTS — cron #17b `us-stocks-in-play-settlement`
+
+Findings from the **2026-12-03** fire (the 17:10 ET settlement pass, session `2026-12-03`).
+Three defects, all found by that fire and all fixed at the source, so the next fire
+inherits them with **no `cron_update` and no prompt drift**.
+
+**Scope:** cron #17b (`us-stocks-in-play-settlement`), the 17:10 ET settled-volume
+correction to the 15:50 ET pre-close board. The engine is
+`tools/preclose_settled.py` (marker `PRECLOSE_SETTLED_V1`) and the shared push helper
+is `cloud-prompts/_shared/push_artifact.sh` — both fetched at RUN time.
+
+---
+
+## 1. The push subject lost the routine's name AND its number (fixed)
+
+### The finding
+
+`push_artifact.sh` derives the commit subject from a **path table**, and the table had
+**no row for the settlement artifact**: `us-stocks-in-play/*` is cron **#17**, and
+nothing matched `us-stocks-in-play/*-settled.md`. So this slot's commits were titled
+
+```
+cron 17 us-stocks-in-play 2026-12-03
+```
+
+This is worse than the #15b case that was fixed on 2026-11-16 (commit `356322cf`), which
+lost only the NAME. **Here the NUMBER is wrong too**, and that is the part that matters:
+
+- `tools/auditor_roster_check.py` treats the routine id as the leading alphanumeric token
+  — *"`15` and `15b` are two routines, `26` and `26b` are two routines, `92a` and `92b`
+  are two routines"* — and `17b` is its own row in cron #90's STEP 4 roster table.
+- Cron #90's **near-miss triage** greps `cron (#)?$NN ` against the routine's OWN id. A
+  commit titled `cron 17 ` is **attributed to #17, not to #17b** — so if the 17b artifact
+  were ever missing, the auditor would look for a `cron 17b ` commit, find none, and
+  report *"the routine genuinely did not deliver"* for a slot that had in fact pushed.
+  It would also mis-attribute #17b's own push to the pre-close slot.
+- The two commits are **indistinguishable in the log**: the 15:50 board and the 17:10
+  correction both read `cron 17 us-stocks-in-play <date>`.
+
+### The fix — one additive row, ordered before the generic one
+
+```
+us-stocks-in-play/*-settled.md) _NN=17b; _NM=us-stocks-in-play-settlement ;;
+us-stocks-in-play/*) _NN=17; _NM=us-stocks-in-play ;;
+```
+
+The glob **requires the path to end in `-settled.md`**, so it cannot match #17's two
+artifacts (`<date>.md` and `<date>-open.md`) and changes no other routine's subject. The
+row must sit **above** the generic one: the table is a first-match-wins `case`, so
+`us-stocks-in-play/*` would otherwise swallow the settled path first. The shared script is
+fetched at run time, so the next fire writes `cron 17b us-stocks-in-play-settlement <date>`.
+
+**Verified on the 2026-12-03 fire:** the first push of the corrected artifact was titled
+`cron 17 us-stocks-in-play 2026-12-03` (the defect, above). With the row in place the
+derived subject is `cron 17b us-stocks-in-play-settlement 2026-12-03`, which is what
+cron #90's `cron (#)?17b ` triage greps for.
+
+---
+
+## 2. A class-share ticker was silently DROPPED from the settled counts (fixed)
+
+### The finding
+
+The board carries a class-share ticker with a **dot** (`BF.B`, `HEI.A`), and Yahoo serves
+the same instrument with a **dash** (`BF-B`, `HEI-A`). The settlement engine pulled the raw
+ticker, so Yahoo answered `SYMBOL_MISSING` and `settled_volume_from_yahoo()` returned
+`None` — **without any error**. The name then fell through the `if not s: continue` in
+`reconcile()` and was **dropped from the tier counts entirely**.
+
+Measured on the 2026-12-03 fire: **972 of 974 volume-tier names settled**, against **975
+published names**. The engine's own summary line printed `settled_names: 972` beside
+`board_rows: 975` and nothing flagged the 3-name gap — a count that is short, published as
+if it were complete. The two lost names were `BF.B` (published `RVol` 2.00) and `HEI.A`
+(1.52); both are `TECH_WATCH` on the published board, so the counts were wrong in the tier
+that carries the book.
+
+The pre-close board had already **disclosed** these two as special: *"Three trigger-set
+names carry no Yahoo bar at all - AGM.A, BF.B and HEI.A, all class-share listings. BF.B
+and HEI.A were priced from Nasdaq's official 4:00 PM close"*. The settlement pass read the
+board's rows but re-pulled Yahoo itself, and hit the same wall without the same disclosure.
+
+### The fix — retry the dashed form on a MISSING symbol
+
+`settled_volume_from_yahoo()` now pulls the raw ticker, and **only on `SYMBOL_MISSING`**
+retries the dashed form, so the extra request is paid only by the names that need it:
+
+```python
+if kind == "SYMBOL_MISSING" and "." in sym:
+    alt = sym.replace(".", "-")
+    ...
+```
+
+**Verified on the 2026-12-03 fire with the patched engine:** `settled_names: 975` of
+`board_rows: 975` — the full board settles, and the settled counts are
+**24 / 7 / 494 / 449 / 1** against the published **23 / 8 / 441 / 502 / 1**.
+
+---
+
+## 3. A Tier C name was PROMOTED by the settled volume (fixed)
+
+### The finding
+
+Tier C on the pre-close board is a **structural down-rank** — *"a near-offer, a standing
+cash price and a split-driven print are a deal watch, not a momentum chase"* — so it is
+**not decided by RVol**. But the settlement engine's `tier_for()` had no Tier C branch: a
+Tier C row carrying a catalyst fell into the Soft-A branch and was **re-tiered out of C**.
+
+On the 2026-12-03 fire the affected name was `RETO` (a twenty-to-one share consolidation
+whose print is a corporate-action artifact). The engine's rule returned **`SOFT_A`** for a
+row the board had deliberately down-ranked. It did not reach the published counts only
+because the fire held Tier C out of the volume ladder by hand — **a hand-step the engine
+does not perform**, so the next fire would have published it.
+
+### The fix — Tier C is not a volume tier
+
+`tier_for()` now returns `"C"` for a row whose published tier is C, before any volume or
+catalyst logic. A down-rank must not be **promoted** by a volume re-read — the same
+one-sidedness the AT-GATE band obeys, applied to the tier that the volume never set.
+
+**Verified:** the patched engine's counts carry `C: 1`, and `RETO` stays in Tier C.
+
+### Regression tests added
+
+`preclose_settled.py selftest` gained two cases (the suite now runs 12, all passing):
+*a Tier C name stays Tier C on the settled volume*, and *a Tier C name with a high RVol is
+still Tier C*. The dotted-ticker retry is an I/O path, so it is covered by the end-to-end
+check below rather than by the offline suite.
+
+---
+
+## 4. What the corrected engine now produces (end-to-end, 2026-12-03)
+
+Run unmodified against the published `2026-12-03-candidates.csv` with the board-derived
+catalyst map:
+
+```
+settled_names: 975   board_rows: 975
+tier_counts_settled: A 24, SOFT_A 7, TECH_WATCH 494, B 449, C 1
+changed: 54          (53 Tier B -> TECH_WATCH, 1 Soft-A -> Tier A)
+```
+
+This **independently reproduces the published artifact's** tier counts and the full set of
+54 changed names (both sets compared name-by-name: identical).
+
+---
+
+## 5. A note for the next fire: the 15:50 board's CLOSE was not always the auction print
+
+Not a defect in this slot's code — a finding about the **pre-close** board, recorded here
+because this slot measured it and the numbers appear in the published artifact.
+
+The pre-close board states its close is settled. On **84 of 975 names** the settled close
+differs from the board's published close by **more than 0.2%** (max `CECO` −3.58%); the
+median drift is 0.0000%, so it is a tail, not a systemic error. The mechanism is visible in
+the intraday series: the settled daily bar carries the **16:00 closing-auction print** and
+the board's published close equals the **15:59 continuous print** on 6 of 8 sampled names;
+on the largest drift (`CECO`) the board's close does not appear near the close at all — it
+matches a **mid-session** print, which is what a daily bar still consolidating the close
+field looks like.
+
+**It changes no tier** — the tier rule reads `RVol` and the catalyst, never the price — and
+it flips the sign of **no** published move (0 names). But the board's *"the close is a
+settled print"* claim is not true for those 84 names, so the **pre-close** board is the
+right place to fix it, and this slot leaves that board untouched by design.
+
+---
+
+## 6. Still open (not changed from inside a fire)
+
+- **The pre-close board's close claim.** Finding 5 wants the 15:50 board to either take
+  the 16:00 auction print explicitly or stop calling the close settled. That is the
+  pre-close slot's contract, and it wants a measured change with both boards re-checked.
+- **The board's AT-GATE headline is one off.** The 2026-12-03 board's front matter says
+  *"172 of the 975 published names sit within 20% below a tier gate"*, but its own
+  breakdown (168 Tier B + 3 Soft-A) sums to **171**; the extra name is the Tier C row
+  `RETO`, whose gate status is `tier_c` — a structural down-rank, not a volume gate. The
+  settlement artifact resolves **171** AT-GATE names (42 moved, 129 held) and says so.

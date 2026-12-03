@@ -81,8 +81,19 @@ def settled_volume_from_yahoo(sym, date, prior):
         P = None
     if P is None:
         return None
+    # Yahoo writes a CLASS-SHARE ticker with a DASH: the board carries `BF.B`, and
+    # Yahoo serves `BF-B`. Pulling the raw ticker returns SYMBOL_MISSING, which
+    # SILENTLY drops the name from the settled counts - the 2026-12-03 fire lost
+    # BF.B and HEI.A this way (972 of 974 settled, 975 published). So: try the
+    # raw ticker, and on a MISSING symbol retry the dashed form.
     body = P.YahooPuller().get(P.chart_path(sym, rng="1mo", interval="1d"))
     kind, payload = P.classify_body(body)
+    if kind == "SYMBOL_MISSING" and "." in sym:
+        alt = sym.replace(".", "-")
+        body2 = P.YahooPuller().get(P.chart_path(alt, rng="1mo", interval="1d"))
+        kind2, payload2 = P.classify_body(body2)
+        if kind2 == "OK":
+            kind, payload = kind2, payload2
     if kind != "OK":
         return None
     ts = payload.get("timestamp") or []
@@ -116,7 +127,15 @@ def tier_for(row, rvol, catalyst_map):
 
     The same rule as the pre-close board, WITHOUT the AT-GATE band: the settled volume is
     the ground truth, so there is nothing left to be uncertain about.
+
+    TIER C IS NOT A VOLUME TIER. The pre-close board's Tier C is a STRUCTURAL down-rank
+    (a split-driven print, a standing cash offer, a deal watch) - it is not decided by
+    RVol, so the settled volume cannot move it. Without this branch the rule below
+    re-tiers a Tier C name into Soft-A on a plain catalyst, which is wrong in the other
+    direction: a down-rank must not be promoted by a volume re-read.
     """
+    if (row.get("tier") or "").strip().upper() == "C":
+        return "C"
     t = row.get("ticker")
     c = (catalyst_map or {}).get(t)
     has_ev = bool(c and c.get("is_catalyst", True))
@@ -205,6 +224,14 @@ def selftest():
           tier_for({"ticker": "X"}, 1.5, {"X": {"is_catalyst": True, "company": True}}), "SOFT_A")
     check("a non-issuer event is never Tier A",
           tier_for({"ticker": "X"}, 2.5, {"X": {"is_catalyst": True, "company": False}}), "SOFT_A")
+    # Tier C is a STRUCTURAL down-rank: the settled volume must not move it, and a
+    # plain catalyst must not promote it into Soft-A.
+    check("a Tier C name stays Tier C on the settled volume",
+          tier_for({"ticker": "X", "tier": "C"}, 1.34,
+                    {"X": {"is_catalyst": True, "company": False}}), "C")
+    check("a Tier C name with a high RVol is still Tier C",
+          tier_for({"ticker": "X", "tier": "C"}, 5.0,
+                    {"X": {"is_catalyst": True, "company": True}}), "C")
 
     if fails:
         print("")
