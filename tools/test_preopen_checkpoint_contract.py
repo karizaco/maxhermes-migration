@@ -464,6 +464,25 @@ def m_stray_key(tape, digest, repo):
     return True
 
 
+def m_new_capture_keys(tape, digest, repo):
+    """A row carrying the capture build's SLOT, PRICE ANCHOR and GUIDANCE DELTA keys.
+
+    Measured 2026-12-03: the gate failed a CORRECT tape with "no unexpected keys in a
+    tape row (got ['guidance_delta_pct', 'price_anchor', 'slot'])" while its own check
+    PASSED on the very same three keys - it demanded the 2026-12-02.2 capture and then
+    rejected the keys that capture writes. This case must PASS: the allow-list admits
+    them. The sibling "mystery" case must still FAIL: a key nobody agreed on is caught.
+    """
+    rows = [json.loads(l) for l in open(tape, encoding="utf-8").read().splitlines() if l.strip()]
+    rows[0]["slot"] = "0830"
+    rows[0]["price_anchor"] = "premarket"
+    rows[0]["guidance_delta_pct"] = None
+    with open(tape, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r) + chr(10))
+    return True
+
+
 def m_priced_without_price(tape, digest, repo):
     """A priced row whose price is missing."""
     rows = [json.loads(l) for l in open(tape, encoding="utf-8").read().splitlines() if l.strip()]
@@ -1267,6 +1286,8 @@ CASES = [
     ("a retired src=grok label is caught", False, m_src_grok),
     ("a row missing a contract key is caught", False, m_missing_key),
     ("a row with an unexpected key is caught", False, m_stray_key),
+    ("a row carrying the capture's SLOT, PRICE ANCHOR and GUIDANCE DELTA keys still "
+     "passes", True, m_new_capture_keys),
     ("a priced row without a price is caught", False, m_priced_without_price),
     ("a movers-scan row without a number is caught", False, m_scanner_row_without_number),
     ("a narrative row carrying a number is caught", False, m_narrative_with_number),

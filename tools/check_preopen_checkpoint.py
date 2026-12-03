@@ -32,7 +32,7 @@ USAGE
       [--tape <tape.jsonl>] [--digest <board.md>] [--skipped <marker.md>] [--slot 0830]
 """
 
-# CHECKER_VERSION: 2026-12-02.1
+# CHECKER_VERSION: 2026-12-03.1
 #
 # THE VERSION MARKER. Every other run-time dependency in this fleet carries one -
 # CAPTURE_SCRIPT_VERSION (capture), PREOPEN_DIGEST_V3 / PREOPEN_EDGAR_DATE_V1
@@ -56,7 +56,7 @@ USAGE
 # capture routes the small-cap segment to SEC EDGAR first, that the segment signal
 # rides the band pull it already makes, that the metered article leg is BOUNDED by
 # the provider's own stated budget, and that a provider failure keeps its REASON.
-CHECKER_VERSION = "2026-12-02.1"
+CHECKER_VERSION = "2026-12-03.1"
 
 import argparse
 import datetime
@@ -87,7 +87,17 @@ TAPE_EXTRA_KEYS = ["trending_ts", "trending_score", "volume", "exchange", "groun
                     # published close beside it. The gap between the two IS the
                     # evidence that the session rolled, so the gate can check a rolled
                     # tape offline, exactly like an aligned one.
-                    "ref_mode", "ref_scanner_close"]
+                    "ref_mode", "ref_scanner_close",
+                    # THE SLOT + PRICE ANCHOR + GUIDANCE DELTA (2026-12-02.2): the
+                    # capture build this gate DEMANDS began publishing these three
+                    # keys on every row, and the allow-list never learned them - so a
+                    # CORRECT tape was failed as carrying "unexpected keys" while the
+                    # gate's own check above PASSED on the very same three keys.
+                    # Additive: cron #17's consumer reads the keys it knows and
+                    # ignores the rest. The stray-key rule is NOT weakened: a key
+                    # nobody agreed on is still caught (the contract test's "mystery"
+                    # case must still FAIL the gate).
+                    "slot", "price_anchor", "guidance_delta_pct"]
 # How old a catalyst may be and still explain a move that happened today. This MUST
 # equal the capture script's own CATALYST_MAX_AGE_DAYS - check_script() asserts it,
 # because a gate that reads a different window than the one that wrote the tape

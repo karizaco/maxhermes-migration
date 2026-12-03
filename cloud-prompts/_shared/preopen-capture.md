@@ -1,6 +1,6 @@
 # Cloud Mavis cron: preopen-catalyst-capture (cron #92)
 
-PROCEDURE_VERSION: 2026-12-02.1
+PROCEDURE_VERSION: 2026-12-03.1
 
 Captures the pre-open **catalyst tape**: for each US stock materially moving pre-market or at the
 open, record WHO / WHAT / WHEN, with ground-truth prices. Cron #17 (`us-stocks-in-play`,
@@ -350,7 +350,7 @@ for U in \
   # the capture was in (`aligned` before the open, `rolled` after it) and carries the
   # scanner's published close beside its anchor, so a tape written after the open is
   # checked against evidence instead of being refused.
-  if grep -q 'CHECKER_VERSION: 2026-12-02.1' "$K.tmp" 2>/dev/null; then
+  if grep -q 'CHECKER_VERSION: 2026-12-03.1' "$K.tmp" 2>/dev/null; then
     mv -f "$K.tmp" "$K"; break
   fi
   rm -f "$K.tmp"
@@ -1171,3 +1171,34 @@ delay before the turn actually started — and the window check is the first act
 
 **The halt state is `not measurable`** — the `halted` column is null on every row, so never
 publish a halt count, and never publish `0`.
+
+---
+
+## 2026-12-03 - the gate refused a CORRECT tape: its allow-list had not learned the
+## capture's own three new row keys
+
+**The symptom.** The 2026-12-03 08:30 checkpoint failed the gate on ONE check of 222:
+`no unexpected keys in a tape row (got ['guidance_delta_pct', 'price_anchor', 'slot'])`.
+The tape was correct on every rule the gate has, and 221 of 222 checks passed.
+
+**The cause is IN THE GATE, not the tape.** Commit `0ba729f0` (2026-12-02 15:05 ET) added
+the gap-to-raise descriptor to the capture and the board in one commit, and it left the
+gate's `TAPE_EXTRA_KEYS` list where it was. The gate is not a bystander here: it DEMANDS
+the `2026-12-02.2` capture (`CAPTURE_VERSION = "2026-12-02.2"  # the SLOT + PRICE ANCHOR +
+GUIDANCE DELTA build`) and it has its own check that PASSES because the capture publishes
+`slot` and `price_anchor` on every row - and then it fails any tape that contains them.
+**The gate demanded three keys and rejected them on the same artifact.**
+
+**Why it stayed latent for a day.** Both 2026-12-02 fires (08:30 and 09:50 ET) ran BEFORE
+that commit landed, on the previous capture build, so their tapes carried the 13 allowed
+extras and the check never fired. The 2026-12-03 08:30 fire was the FIRST to run the new
+build - so the defect had a one-day fuse, not a long one.
+
+**The fix is the GATE's, and it is the pattern to remember: when the capture grows a row
+key, the allow-list grows with it in the SAME commit.** A capture that grows a key
+without the gate learning it fails the very next fire, and the artifact is correct.
+
+The checker is now `2026-12-03.1` and its allow-list admits `slot`, `price_anchor` and
+`guidance_delta_pct`. **The stray-key rule is NOT weakened:** a key nobody agreed on is
+still caught, and the contract test carries a "must PASS" case that proves these three are
+admitted while the `"mystery"` case still fails the gate.
