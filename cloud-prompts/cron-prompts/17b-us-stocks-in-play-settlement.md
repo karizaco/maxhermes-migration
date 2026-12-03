@@ -147,26 +147,48 @@ The engine is fetched at RUN time, so a fix lands on the next fire with no redep
 ```bash
 cd /workspace
 mkdir -p tools
-fetch_engine() {
-  local out="$1" path="$2" marker="$3"
+fetch_settlement_engine() {
+  local out="$1"
   for U in \
-    "https://api.github.com/repos/karizaco/maxhermes-migration/contents/$path?ref=main" \
-    "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/$path" \
-    "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/$path" ; do
+    "https://api.github.com/repos/karizaco/maxhermes-migration/contents/tools/preclose_settled.py?ref=main" \
+    "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/tools/preclose_settled.py" \
+    "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/preclose_settled.py" ; do
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
       -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$out.tmp" "$U" 2>/dev/null
     if [ -s "$out.tmp" ] && ! head -c 200 "$out.tmp" | grep -q '"message"' \
-       && grep -q "$marker" "$out.tmp" 2>/dev/null; then
-      mv -f "$out.tmp" "$out"; echo "fetched $out ($marker)"; return 0
+       && grep -q "PRECLOSE_SETTLED_V1" "$out.tmp" 2>/dev/null; then
+      mv -f "$out.tmp" "$out"; echo "fetched $out (PRECLOSE_SETTLED_V1)"; return 0
     fi
     rm -f "$out.tmp"
   done
-  echo "FETCH FAILED: $out ($marker)"; return 1
+  echo "FETCH FAILED: $out (PRECLOSE_SETTLED_V1)"; return 1
 }
 
-fetch_engine /workspace/tools/preclose_settled.py tools/preclose_settled.py PRECLOSE_SETTLED_V1 || {
+fetch_preclose_engine() {
+  local out="$1"
+  for U in \
+    "https://api.github.com/repos/karizaco/maxhermes-migration/contents/tools/preclose_1550_pull.py?ref=main" \
+    "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/tools/preclose_1550_pull.py" \
+    "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/preclose_1550_pull.py" ; do
+    curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
+      -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$out.tmp" "$U" 2>/dev/null
+    if [ -s "$out.tmp" ] && ! head -c 200 "$out.tmp" | grep -q '"message"' \
+       && grep -q "PRECLOSE_1550_PULL_V1" "$out.tmp" 2>/dev/null; then
+      mv -f "$out.tmp" "$out"; echo "fetched $out (PRECLOSE_1550_PULL_V1)"; return 0
+    fi
+    rm -f "$out.tmp"
+  done
+  echo "FETCH FAILED: $out (PRECLOSE_1550_PULL_V1)"; return 1
+}
+
+# The engine URLs above name the paths LITERALLY. The schedule-drift guard reads the
+# run-time spec out of the DEPLOYED prompt's URLs, so a path hidden behind a shell
+# variable reads as no spec at all - which is how a routine ends up with no spec
+# contract and no drift check. The settlement engine is fetched FIRST so it is the
+# spec the guard picks.
+fetch_settlement_engine /workspace/tools/preclose_settled.py || {
   echo "engine UNAVAILABLE - do NOT improvise the correction; say so and stop"; exit 1; }
-fetch_engine /workspace/tools/preclose_1550_pull.py tools/preclose_1550_pull.py PRECLOSE_1550_PULL_V1 || {
+fetch_preclose_engine /workspace/tools/preclose_1550_pull.py || {
   echo "engine UNAVAILABLE - do NOT improvise the correction; say so and stop"; exit 1; }
 python3 /workspace/tools/preclose_settled.py selftest
 ```
