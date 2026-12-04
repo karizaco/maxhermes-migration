@@ -803,6 +803,50 @@ regular session (a stamp after 16:00 ET is an extended-hours print, not a close)
 loop measures the same settled block, so its drift measurement is a drift measurement again.
 Both scripts (`fetch_eod_venue.py`, `fetch_eod_settled.py`) implement this.
 
+### THE EXCHANGE'S CONSOLIDATED TABLE IS THE AUTHORITY - NOT THE /info BLOCK (2026-12-04)
+
+**The venue's /info settled print is NOT the exchange's closing price, and on thin names it
+is not even close to it.** Measured on the 2026-12-03 session: the archive published
+Innventure's close as **0.2636** (Nasdaq's own /info secondaryData, stamped "Closed at
+Dec 3, 2026 4:00 PM ET") while **Nasdaq's own consolidated historical table says 0.275** -
+the move was **+440.3%**, not the **+417.9%** the file published.
+
+| measurement (2026-12-03) | value |
+|---|---|
+| rows whose published close changed | **3,189 of 4,869** |
+| of those, moved by >0.5% / >5% | **619 / 11** |
+| worst corrections | AGXI 46.07 -> 36.13 (-21.6%), ESLA 0.322 -> 0.355 (+10.2%), DGICB 31.30 -> 34.30 (+9.6%), INTS 2.72 -> 2.50 (-8.1%) |
+| rows whose published VOLUME changed | **4,268**, median **+1.78%** (the vendor's daily bar UNDERSTATES the consolidated volume; worst -75.5%) |
+| liquid names | unchanged (AAPL -0.01%, NVDA -0.05%, ABBV 0.00%) |
+
+**The adjudication is unambiguous.** On all ten of the largest divergences the **vendor's own
+daily bar agreed with the consolidated table** and the /info print was the outlier - so the
+defect is in the /info block, not in the price series. The consolidated table
+(api.nasdaq.com/api/quote/{SYM}/historical) is the exchange's OFFICIAL closing-price and
+volume record, and it is the same adjudicator the archive already uses for the prior-session
+anchor (the 2026-11-23 NVDA repair).
+
+**So the close of record is now the consolidated row, and /info is the fallback.** The
+venue's /info print stays the source for a symbol the consolidated table does not serve
+(388 of 4,887 on the 2026-12-03 pull - OTC lines and preferred classes).
+
+**TWO ENDPOINT TRAPS.** (1) The historical endpoint rejects a **single-day** date range:
+fromdate=todate=2026-12-03 returns **NO rows** for every symbol (4,887 calls, 0 hits) - use a
+**7-day window** and pick the session's row out of it. (2) The volume field prints **"N/A"**
+on ~10% of the rows; that is a missing value, not a zero - keep the close and leave the volume
+empty.
+
+**What the correction does to the artifact.** The confirmation pass is re-run against the
+corrected closes, and the settle evidence tightens sharply: on the 2026-12-03 session the
+rows CONFIRMED against an independent reading went from **2,448 to 4,582**, UNCONFIRMED from
+**2,317 to 280**, and the rows with no close at all from **104 to 7**. The base assembly's
+venue_vs_bar_diff counter reads **0** - one row carries one price.
+
+**The failure mode this replaces.** A published close that no exchange record reproduces is
+worse than a missing one: the consumer cannot tell which number is wrong, and the mover
+table leads with it. When the two venue endpoints disagree, the CONSOLIDATED table wins and
+the disagreement is published, not smoothed.
+
 **The index proxies and the sector ETFs are pulled as their OWN symbol list** — the vendor's
 `country_iso='US'` universe carries equities, not ETFs, so `SPY`, `QQQ`, `IWM`, `DIA`, `RSP` and
 the eleven sector ETFs are added to the history pull (`fetch_eod_settled.py` → `PROXY_SYMBOLS`).
@@ -1098,11 +1142,16 @@ The derive stage is a **script**, not prose, so the numbers cannot drift between
 # batch (2026-11-27 - a stale copy accepts the literal crumb "Too Many Requests"
 # and resolves 0/4,902 quotes with no error raised) and EOD_DERIVE_V4 for the report
 # builder (2026-11-27 - a stale copy hardcodes a 16:00 ET close and misstates a
+# HALF-DAY session, and omits the short-session `rel_volume` caveat),
+# and EOD_CONSOLIDATED_V1 for the consolidated-record scripts (2026-12-04 - the
+# exchange's consolidated table supersedes the venue's /info settled print).
+# builder (2026-11-27 - a stale copy hardcodes a 16:00 ET close and misstates a
 # HALF-DAY session, and omits the short-session `rel_volume` caveat).
 mkdir -p /workspace/eod_scripts
 for SPEC in \
   "fetch_eod_universe.py:EOD_SETTLE_V1" "fetch_eod_quotes.py:EOD_QUOTES_V2" \
   "fetch_eod_settled.py:EOD_SETTLE_V2" "fetch_eod_venue.py:EOD_SETTLE_V1" \
+  "fetch_eod_consolidated.py:EOD_CONSOLIDATED_V1" "patch_eod_consolidated.py:EOD_CONSOLIDATED_V1" \
   "build_eod_base.py:EOD_BASE_V1" "patch_eod_session_closes.py:EOD_BASE_V1" \
   "eod_derive.py:EOD_DERIVE_V3" "build_eod_report.py:EOD_DERIVE_V4" ; do
   F=${SPEC%%:*}; MARK=${SPEC##*:}
@@ -1183,6 +1232,26 @@ python3 /workspace/eod_scripts/fetch_eod_venue.py --symbols /workspace/work/symb
 python3 /workspace/eod_scripts/patch_eod_session_closes.py \
     /workspace/work/history.jsonl /workspace/work/venue_info.json \
     /workspace/work/history_patched.jsonl <YYYY-MM-DD>
+
+# 3c. THE EXCHANGE'S CONSOLIDATED RECORD IS THE AUTHORITY for the close and the volume.
+#     The venue's /info settled print disagrees with it on thin names (measured 2026-12-03:
+#     INV 0.2636 vs 0.275). Pull the consolidated table, patch it into BOTH the session bar
+#     and the venue close, and re-run the independent confirmation against the corrected
+#     closes - the settle evidence tightens from 2,448 CONFIRMED to 4,582 on that session.
+#     FAIL SOFT: if the pull is unavailable, CONTINUE with the venue print and say so in
+#     ## Source health. A missing source is never a reason to publish nothing.
+python3 /workspace/eod_scripts/fetch_eod_consolidated.py --symbols /workspace/work/symbols.csv \
+    --session <YYYY-MM-DD> --out /workspace/work/nasdaq_hist.json
+python3 /workspace/eod_scripts/patch_eod_consolidated.py \
+    --consolidated /workspace/work/nasdaq_hist.json --venue /workspace/work/venue_info.json \
+    --history /workspace/work/history_patched.jsonl --session <YYYY-MM-DD>
+#     then re-run the venue stage with --skip-info --skip-range so CONFIRMED/UNCONFIRMED is
+#     assigned against the CORRECTED closes (it reuses the venue records, re-pulls the
+#     independent reading and rewrites the settle map in place):
+python3 /workspace/eod_scripts/fetch_eod_venue.py --symbols /workspace/work/symbols.csv \
+    --out /workspace/work/venue_info.json --settle-map /workspace/work/settle_map.json \
+    --history /workspace/work/history_patched.jsonl --quotes /workspace/work/quote_batch.json \
+    --session <YYYY-MM-DD> --threads 96 --skip-info --skip-range
 
 # 4. the BASE assembly - it owns the numeric format and the price source
 python3 /workspace/eod_scripts/build_eod_base.py <YYYY-MM-DD> <PRIOR-YYYY-MM-DD> \

@@ -947,3 +947,64 @@ This session's measurements:
 | PRIOR_CLOSE_SUPERSEDED rows | 233 |
 | EX_DISTRIBUTION rows | 114 |
 | SPLIT_ADJUSTED rows | 26 |
+
+
+---
+
+## 2026-12-03 / 2026-12-04 - the venue's /info settled print is NOT the exchange's closing price
+
+**The finding.** The archive published the close from the venue's `/info` `secondaryData`
+block - stamped "Closed at <date> 4:00 PM ET", the block the 2026-11-12 revision made the
+close of record. On the 2026-12-03 session that block disagreed with **Nasdaq's own
+consolidated historical table** (`api.nasdaq.com/api/quote/{SYM}/historical`), which is the
+exchange's official closing-price and volume record:
+
+| name | published (the /info block) | the exchange's consolidated record | published move | the record's move |
+|---|---|---|---|---|
+| INV | 0.2636 | **0.275** | +417.9% | **+440.3%** |
+| AUID | 0.4216 | 0.4237 | +159.1% | +160.4% |
+| SGLY | 4.689 | 4.700 | +44.28% | +44.62% |
+| UK | 0.5452 | 0.5334 | -38.05% | -39.39% |
+
+Across the whole universe: **3,189 of 4,869 rows** changed their close (619 by more than
+0.5%, 11 by more than 5% - AGXI 46.07 -> 36.13, ESLA 0.322 -> 0.355) and **4,268 rows**
+changed volume, **median +1.78%** - the vendor's daily bar *understates* the consolidated
+session volume. Liquid names were untouched (AAPL -0.01%, NVDA -0.05%, ABBV 0.00%).
+
+**The adjudication.** On all ten of the largest divergences the **vendor's own daily bar
+agreed with the consolidated table** and the `/info` print was the outlier - so the defect
+is in the `/info` block, not in the price series. The consolidated table is the same
+adjudicator the archive already uses for the prior-session anchor (the 2026-11-23 NVDA
+repair), so it wins.
+
+**Two endpoint traps.**
+
+1. The historical endpoint rejects a **single-day** date range: `fromdate=todate=2026-12-03`
+   returns **NO rows** for every symbol (4,887 calls, 0 hits). A 7-day window works. The
+   first run of the repair pass published 0 hits before this was caught - a silent zero.
+2. The volume field prints **"N/A"** on ~10% of the rows. That is a missing value, not a
+   zero: the close is kept and the volume is left empty.
+
+**What changed.** The skill spec now carries the rule (the consolidated table is the close
+of record, `/info` is the fallback for the 388 symbols the table does not serve) and two
+run-time-fetched scripts, `fetch_eod_consolidated.py` and `patch_eod_consolidated.py`
+(marker `EOD_CONSOLIDATED_V1`). The pull is **fail-soft**: if it is unavailable the run
+continues with the venue print and says so in `## Source health`.
+
+**The repair on the published session.** The 2026-12-03 file was republished on 2026-12-04
+with the consolidated record as the close and the volume. The independent confirmation was
+re-run against the corrected closes, and the settle evidence tightened sharply:
+
+| measurement | first push | republished |
+|---|---|---|
+| rows with a close | 4,765 | **4,862** |
+| CONFIRMED / UNCONFIRMED / NO_BAR | 2,448 / 2,317 / 104 | **4,582 / 280 / 7** |
+| `venue_vs_bar_diff` | 0 | 0 (one row carries one price) |
+| RANGE_ADJUSTED / HIGH_LOW_UNAVAILABLE | 275 / 107 | **144 / 24** |
+| headline move | INV +417.9% | **INV +440.3%** |
+
+**The lesson.** A published close that no exchange record reproduces is worse than a missing
+one: the consumer cannot tell which number is wrong, and the movers table leads with it. Two
+endpoints of the SAME venue disagreed, and the archive had trusted the one it had always
+used. The independent confirmation caught it only because the vendor's daily bar disagreed
+with the `/info` print - the signal was in the file all along and was not being asserted.
