@@ -127,6 +127,12 @@ def main() -> int:
     ap.add_argument("--prior-csv", default="",
                     help="the PRIOR session's published CSV - the column count is compared "
                          "against it, because a schema change must be STATED in ## Method")
+    ap.add_argument("--close-basis", default="",
+                    help="the basis string for the close column in the Coverage table. "
+                         "The default says 'consolidated', which is only true when the "
+                         "exchange's consolidated historical table served the session; "
+                         "when that source is unavailable the caller must state the "
+                         "source the close actually came from")
     ap.add_argument("--close-label", default="16:00 ET",
                     help="the session's close time as text, e.g. '16:00 ET' or "
                          "'1:00 PM ET (EARLY CLOSE - half session)'. A HALF-DAY session "
@@ -267,7 +273,7 @@ def main() -> int:
     # ---- coverage table
     cov = []
     for col, label, basis in [
-        ("close", "close", f"consolidated {CLOSE} auction print, checked against an independent reading"),
+        ("close", "close", args.close_basis or f"consolidated {CLOSE} auction print, checked against an independent reading"),
         ("change_pct", "change_pct", "settled close vs the split-adjusted prior close"),
         ("volume", "volume", "settled session volume"),
         ("high", "high", "session range, always bracketing the close"),

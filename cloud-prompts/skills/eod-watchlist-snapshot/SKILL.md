@@ -1240,6 +1240,15 @@ python3 /workspace/eod_scripts/patch_eod_session_closes.py \
 #     closes - the settle evidence tightens from 2,448 CONFIRMED to 4,582 on that session.
 #     FAIL SOFT: if the pull is unavailable, CONTINUE with the venue print and say so in
 #     ## Source health. A missing source is never a reason to publish nothing.
+#     >>> THE CONSOLIDATED TABLE'S PUBLICATION IS NOT GUARANTEED AT THE FIRE HOUR.
+#     >>> Measured 2026-12-04: the pull resolved 0 of 4,869 records at 17:22 ET and 0 on
+#     >>> a retry at 17:32 ET, and a direct probe of AAPL/INV/EVRL over a 11/28-12/05
+#     >>> window returned rows only through 12/03 - the session's row was ABSENT, not
+#     >>> mis-specified. The 2026-12-03 session's table WAS available to that session's
+#     >>> own fire, so the lag is VARIABLE and cannot be assumed either way. PROVE it
+#     >>> with a direct probe before believing the pull, and when the row is missing,
+#     >>> publish on the venue's settled print and say so - the close basis in the
+#     >>> Coverage table must then name the venue, not the consolidated table.
 python3 /workspace/eod_scripts/fetch_eod_consolidated.py --symbols /workspace/work/symbols.csv \
     --session <YYYY-MM-DD> --out /workspace/work/nasdaq_hist.json
 python3 /workspace/eod_scripts/patch_eod_consolidated.py \
@@ -1277,7 +1286,15 @@ python3 /workspace/eod_scripts/eod_derive.py --base /workspace/work/base.csv \
 python3 /workspace/eod_scripts/build_eod_report.py --csv us-eod/<YYYY-MM-DD>.csv \
     --manifest /workspace/work/manifest.json --history /workspace/work/history_patched.jsonl \
     --session <YYYY-MM-DD> --out us-eod/<YYYY-MM-DD>.md --source-health <source_health.json> \
-    --prior-csv <PRIOR-CSV> --close-label "<the session's close time>"
+    --prior-csv <PRIOR-CSV> --close-label "<the session's close time>" \
+    --close-basis "<the source the close ACTUALLY came from>"
+#    `--close-basis` states the close column's basis in the Coverage table. The builder's
+#    default says "consolidated ... auction print", which is TRUE only when the exchange's
+#    consolidated historical table served the session. Measured 2026-12-04: the table had
+#    not published the 2026-12-04 row at 17:45 ET (a 11/28-12/05 window returned rows only
+#    through 12/03), so the run shipped on the venue's settled print - and the default
+#    basis string would have published a FALSE statement about the source of 4,757 closes.
+#    Always pass the basis the run actually used.
 
 # 7. the GATE - fetched at run time, demanded by its capability marker, then run.
 #    The cron sandbox's cwd is not a repo checkout, so tools/check_eod_artifact.py

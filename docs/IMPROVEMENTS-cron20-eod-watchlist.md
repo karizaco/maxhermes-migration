@@ -1008,3 +1008,63 @@ one: the consumer cannot tell which number is wrong, and the movers table leads 
 endpoints of the SAME venue disagreed, and the archive had trusted the one it had always
 used. The independent confirmation caught it only because the vendor's daily bar disagreed
 with the `/info` print - the signal was in the file all along and was not being asserted.
+
+---
+
+## 2026-12-04 — the exchange's consolidated table is NOT published at the fire hour, and the report's close basis was a hardcoded claim
+
+**What the session was.** A full session (the venue's settled stamp reads "Closed at Dec 4, 2026
+4:00 PM ET" on every liquid name checked), and a MEGA-CAP-LED decline: SPY -1.50%, QQQ -2.64%,
+IWM -0.33%, RSP -0.07%. The shape matters more than the headline - 1,945 advancers against 2,635
+decliners, a median name of -0.25%, and an equal-weight proxy that was FLAT while the cap-weighted
+proxy fell 1.5%. Information Technology carried the day (-2.77% average, XLK -3.76%); Health Care
+was the defensive outlier (XLV +1.57%). Universe 4,869 pulled / 4,869 written, with 3 lines added
+and 3 removed against the prior session's file (the vendor's own rows changed).
+
+**The finding: the consolidated table had not published the session's row, and the run's own
+artifact would have claimed it anyway.** `fetch_eod_consolidated.py` resolved **0 of 4,869 records**,
+and a direct probe of AAPL / INV / EVRL over an 11/28-12/05 window returned rows only through
+**12/03** - the session's row was ABSENT from the exchange's table, not mis-specified by the request.
+The 2026-12-03 session's table WAS available to that session's own fire, so the publication lag is
+**variable** and cannot be assumed either way. The fail-soft path (ship on the venue's settled print,
+say so in `## Source health`) was taken - and that is where the defect appeared:
+
+**`build_eod_report.py` hardcoded the close basis as "consolidated {CLOSE} auction print"** for the
+Coverage table's `close` row. With the consolidated table unavailable, that string is a **false
+statement about the source of 4,757 published closes** - the artifact would have told its reader
+the closes came from the exchange's consolidated record when they came from the venue's `/info`
+settled print. A hardcoded source label is a CLAIM; the basis has to be derived from the source the
+run actually used.
+
+**The fix.** `build_eod_report.py` gains `--close-basis` (default unchanged, so a caller that passes
+nothing still gets the old string), and the skill's stage-6 command now passes the basis the run
+used. The 2026-12-04 artifact says: "the venue's settled 4:00 PM ET auction print (the exchange's
+consolidated historical table had not published this session's row - see Source health), checked
+against an independent reading".
+
+**What did NOT change.** The CSV is the standard 32-column file; 34/34 checker assertions pass; the
+settle contract's 8 fault-injection cases and the numeric formatter's regression both pass
+(**99,998 of 99,998** prior-session numeric strings re-format byte-for-byte; today's file has 0
+mismatches). The settle evidence: 2,514 CONFIRMED / 2,243 UNCONFIRMED / 112 NO_BAR, deepest probe
+round 12.
+
+**Two measurements worth keeping.**
+
+1. **The probe hit its 12-round bound with 685 symbols changed after pass 1** (675 bar moves, **0**
+   venue moves - the venue's settled print did not move once across 12 rounds). The mandatory
+   repair re-pull then moved **1,221 session closes** and added **10 bars that had not arrived at
+   all** (the 12-01 fire: 1,166 closes / 11 new bars; the 11-30 fire: 1,076 / 16). The bar keeps
+   ingesting for over an hour after the close, so the repair is part of the pipeline, not a
+   conditional fix.
+2. **A push that times out in the foreground may still have landed.** The first push attempt ran
+   past the foreground limit and was killed; the re-run reported "no change - us-eod/2026-12-04.md
+   is already on origin/main", which looked like a duplicate. The commit was in fact already on
+   `main` (`76bfd19`) and the blobs are byte-identical to the local files. **Verify with the blob
+   API (`GET /git/blobs/<sha>`) before re-running a push** - and note that the contents API's
+   `sha`/`size` fields can come back empty under rate limiting, which looks exactly like a 404.
+
+**The consolidated table's publication lag is the open question for the next session.** If it lands
+after the artifact is pushed, the venue print is the outlier on the thin names (measured
+2026-12-03: 3,189 of 4,869 rows changed, 619 of them by more than 0.5%). The artifact for
+2026-12-04 publishes the venue's print and discloses the gap; a later consolidated publication would
+refine it, exactly as a later repair refines a prior session.
