@@ -175,3 +175,147 @@ right place to fix it, and this slot leaves that board untouched by design.
   breakdown (168 Tier B + 3 Soft-A) sums to **171**; the extra name is the Tier C row
   `RETO`, whose gate status is `tier_c` — a structural down-rank, not a volume gate. The
   settlement artifact resolves **171** AT-GATE names (42 moved, 129 held) and says so.
+
+---
+
+## 7. Findings from the 2026-12-04 fire (session `2026-12-04`)
+
+Four findings from the **2026-12-04 17:10 ET** fire. None of them is a defect in the engine -
+the engine settled **928 of 928 published names with 0 failures** - and each one is recorded
+here because it is a property of the DATA or of the board's own front matter that the next fire
+has to handle the same way.
+
+### 7a. The board's AT-GATE headline is inflated by its Tier C rows (again)
+
+The 2026-12-03 fire recorded this as open (section 6, last bullet). It **recururred on
+2026-12-04**, which makes it a board-side defect rather than a one-off:
+
+| | board front-matter headline | the board's own breakdown | volume gates |
+|---|---|---|---|
+| 2026-12-03 | *172 of the 975 published names* | 168 Tier B + 3 Soft-A = 171 | 171 |
+| 2026-12-04 | *187 of the 928 published names* | 183 Tier B + 2 Soft-A = 185 | 185 |
+
+In both cases the headline counts the **Tier C rows** (`RETO` on 12-03; `RACC` and `BDJ` on
+12-04), whose gate status is `tier_c` - a structural down-rank, not a volume gate. The
+settlement artifact resolves the **volume** gates and says so: **185 AT-GATE names on 2026-12-04,
+52 moved and 133 held**.
+
+**This still wants a change in the PRE-CLOSE slot** (the board owns the headline): it should
+count the volume gates and name the Tier C rows separately. A reader who takes the headline as
+the AT-GATE count is off by the number of Tier C names.
+
+### 7b. The volume understatement is NOT strictly one-sided
+
+The artifact's own argument - and the engine's docstring - rest on a **one-sided** premise: a
+consolidating auction only ADDS volume, so a published `RVol` can only be revised UP. On
+2026-12-04, **4 of 928 names came in LOWER**:
+
+| Ticker | Published volume | Settled volume | Move | Tier effect |
+|---|---|---|---|---|
+| `CHPS` | 90,918 | 90,788 | -0.14% | none |
+| `FDIG` | 95,462 | 95,289 | -0.18% | none |
+| `DRNZ` | 187,841 | 187,296 | -0.29% | none |
+| `TTEQ` | 128,708 | 128,408 | -0.23% | none |
+
+These are **provider revisions**, not auction effects - the auction cannot subtract volume. All
+four are far from any gate and none changed tier, so the tier result is unaffected. But a
+settled artifact that claims *every* name rose is making a claim the data does not support, and
+the 2026-12-04 artifact names all four instead. **A future fire should keep doing that**: report
+the names whose volume came in lower rather than asserting one-sidedness the data contradicts.
+
+### 7c. Which tape can measure the SETTLED VOLUME (cross-check map)
+
+The settled figures were cross-checked against four independent tapes. The map matters, because
+**one of them cannot measure the settled volume at all**:
+
+| Tape | Settled VOLUME | Settled CLOSE |
+|---|---|---|
+| `market-recap get_quotes` (bridge, CNBC cross-checked) | **20 of 20 EXACT** | 20 of 20 exact |
+| `tv_scan.py pull --columns name,exchange,close,volume` | 17 of 20 within 0.05% | **20 of 20 exact** |
+| Nasdaq `/info` | **CANNOT measure it** | 19 of 23 within 0.5% |
+| Cboe delayed-quote CDN | HTTP 403 | HTTP 403 |
+| `polygon-io grouped_daily` (session bar) | not published upstream at 17:10 ET | not published upstream |
+
+**Nasdaq `/info` cannot measure the settled volume.** Its `primaryData.volume` is a **LIVE**
+cumulative figure that keeps accruing after the bell - it ran **ahead** of the settled
+regular-session volume on **22 of 22** sampled names. A future fire that used it as the volume
+cross-check would report a false disagreement on every name. Use it for the close
+(`secondaryData`) only.
+
+**`tv_scan.py pull --names` with the DEFAULT columns returns only 3 fields** (name, exchange, a
+number) - a row with no close and no volume. Pass `--columns` explicitly, or the cross-check
+silently compares the wrong column.
+
+### 7d. A close disagreement is usually the AUCTION PRINT, not bad data
+
+On the 4 of 23 sampled names where Nasdaq's official 16:00 close differed from Yahoo's 16:00 bar
+by more than 0.5%, the mechanism is mechanical - checked against the 5-minute series:
+
+| Ticker | Nasdaq official close | Yahoo 15:55 continuous | Yahoo 16:00 bar (settled) |
+|---|---|---|---|
+| `STDN` | 7.75 | 7.75 | **7.87** |
+| `AGL` | 105.61 | 105.610 | **106.15** |
+| `RACC` | 10.44 | 10.440 | **10.31** |
+| `AVZO` | 6.94 | 6.940 | **6.90** |
+
+Nasdaq's close equals Yahoo's **15:55 continuous print**; Yahoo's daily bar carries the **16:00
+closing-auction print**. And on the 19 names they cover, `market-recap` and the TradingView
+scanner **both agree with Yahoo**. So the settled daily bar's close is the auction print and a
+single-tape disagreement is not a data error. This **changes no tier** (the tier rule reads `RVol`
+and the catalyst, never the price) and flipped the sign of **no** published move.
+
+This extends section 5 (the 2026-12-03 note on the same subject) with a **named mechanism** and
+the two-tape confirmation it was missing.
+
+---
+
+## 8. What the 2026-12-04 fire produced (end-to-end)
+
+Run unmodified against the published `2026-12-04-candidates.csv` with the board-derived catalyst
+map:
+
+```
+settled_names: 928   board_rows: 928      (0 failures)
+tier_counts_settled: A 11, SOFT_A 13, TECH_WATCH 341, B 561, C 2
+changed: 58          (57 Tier B -> TECH_WATCH, 1 Soft-A -> Tier A)
+```
+
+Published counts were **10 / 14 / 284 / 618 / 2**. The one change to the tradeable end is
+**`ULTA`** (published `RVol` 1.98, AT-GATE against the 2.0 gate; settled **2.01** - a Q3 FY26
+beat and raise, the board's own catalyst).
+
+**The catalyst map is the BOARD'S OWN classification, and it is verifiable.** Feeding the
+**published** `RVol` back through `catalysts_1204.json` reproduces the board's published tier for
+all **926** volume-tier names with **ZERO mismatches** - so the settlement changes only the
+volume numerator. That check is cheap and it is the thing that catches a wrong catalyst map
+before it silently re-tiers the whole book; it belongs in the next fire's routine.
+
+**Series continuity:**
+
+| Date | Names changed tier | Transitions |
+|---|---|---|
+| 2026-12-02 | 72 | 71 Tier B -> TECH_WATCH, 1 Soft-A -> Tier A |
+| 2026-12-03 | 54 | 53 Tier B -> TECH_WATCH, 1 Soft-A -> Tier A |
+| 2026-12-04 | 58 | 57 Tier B -> TECH_WATCH, 1 Soft-A -> Tier A |
+
+The AT-GATE band caught **51 of 57** movers (89%) on 2026-12-04, against 41 of 53 (77%) on
+2026-12-03.
+
+---
+
+## 9. Still open after the 2026-12-04 fire
+
+- **The pre-close board's AT-GATE headline** (7a) - now a **second** data point. It wants the
+  board to count the volume gates and name the Tier C rows separately.
+- **The pre-close board's close claim** (finding 5) - unchanged, and 7d adds the mechanism and
+  the two-tape confirmation.
+- **No published checker for this slot.** `tools/check_in_play_artifact.py` takes `--slot
+  open|preclose` only and FAILS a settled artifact - including the 2026-12-03 and 2026-12-04 ones
+  - on the board-only sections. **That is expected, not a regression**: the settled artifact must
+  NOT restate the whole board, so it has no gap annex, no market-context block and no `Files`
+  section. A settled-slot checker would need its own rules (front-matter audit counts == the
+  settled counts; changed-table rows == the number of tier changes; the per-name table covers
+  every published name; no name moved down; the AT-GATE table lists exactly the AT-GATE movers;
+  no halt count). The 2026-12-04 fire ran such a check ad hoc - **18 of 18 assertions passed** -
+  but it lives in the fire, not in the repo. **A `tools/check_settled_artifact.py` would make it
+  permanent.**
