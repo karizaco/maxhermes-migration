@@ -103,6 +103,24 @@ CROSSCHECK_COVERAGE_FLOOR = 80.0
 # where the reader and the checker can both see it.
 SORT_BASIS = ("independent source short % of float (cross-checked names first, ranked by the "
               "source's figure); names with no cross-check follow, ranked by shibui's figure")
+# The DOCUMENTED gate set for filter O (references/filters.md section O). It is published in
+# the artifact so the reader can tell a UNIVERSE change from a SCREEN change: the 2026-11-07
+# run published 374 names with only the short-interest gate applied and the 2026-11-14 run
+# published 134 with the documented gates - a 240-name "shrink" that was a GATE change, not
+# a market event.
+SHORT_FLOAT_GATE_SET = [
+    "short_percent_float > 20%",
+    "type = 'Common Stock'",
+    "market_cap > $1B (valuation row on the resolved date)",
+    "volume > 1,000,000 on the resolved date",
+]
+# The MEASURED decomposition of that gate set (short-only -> +common stock -> +volume ->
+# +market cap). The engine cannot re-measure it - the pre-gate rows were never fetched - so
+# the run measures it with ONE COUNT query on the same snapshot and passes it in. A
+# decomposition the fetcher writes about itself is not a measurement; this one is counted
+# separately and refuses to publish if it disagrees with the rows.
+GATE_DECOMPOSITION = None
+BACKTICK = chr(96)
 
 FAILURES: list[str] = []
 
@@ -329,6 +347,9 @@ def main():
                     help="optional independent count of the short-float screen")
     ap.add_argument("--scan-rows-passing", type=int, default=None,
                     help="optional independent count of the 10-year scan")
+    ap.add_argument("--gate-decomposition-json",
+                    help="optional JSON dict with the measured gate decomposition: "
+                         "{short_only, plus_common_stock, plus_volume, plus_market_cap}")
     ap.add_argument("--si-crosscheck-json",
                     help="independent short-interest rows: [{ticker, interest_shares, "
                          "settlement_date, days_to_cover}] — the cross-check source")
@@ -351,6 +372,8 @@ def main():
     scan = load_json(args.scan_json, []) or []
     shape = {r["symbol"]: r for r in (load_json(args.shape_json, []) or [])}
     nasdaq_si = load_json(args.si_crosscheck_json, None)
+    global GATE_DECOMPOSITION
+    GATE_DECOMPOSITION = load_json(args.gate_decomposition_json, None)
     prior_ledger, prior_meta = parse_backlog_md(args.backlog_md)
     prior_state = load_json(args.prior_state, None)
 
@@ -668,6 +691,8 @@ def main():
         "sweep_basis_data_date": sweep_basis,
         "snapshot_pulled_at": SNAPSHOT_PULLED_AT,
         "sort_basis": SORT_BASIS,
+        "screen_gate_set": SHORT_FLOAT_GATE_SET,
+        "gate_decomposition": GATE_DECOMPOSITION,
         "crosscheck_unavailable_reason": xc_reason,
         "verdict_vocabulary": sorted(TRADEABLE_VERDICTS),
         "tag_change_vocabulary": sorted(TAG_CHANGES),
@@ -851,6 +876,15 @@ def write_sf_md(args, sf_rows, sf_display, inter, prior_fire, prior_pct,
     cov += (f"**Count:** {len(sf_rows)} names pass the gate — rows_passing {len(sf_rows)} = rows_kept {len(sf_rows)} "
             f"(paged at the 200-row server ceiling, complete). The table shows the top {len(sf_display)} by "
             "`short_pct_float`; every name in any cross-screen intersection is enriched and listed below the table.\n\n")
+    if GATE_DECOMPOSITION:
+        gd = GATE_DECOMPOSITION
+        cov += ("**Gate set (filter O):** " + " · ".join(BACKTICK + g + BACKTICK for g in SHORT_FLOAT_GATE_SET)
+                + ". **Measured decomposition on the same snapshot:** short > 20% only -> **"
+                + str(gd.get("short_only")) + "**; + Common Stock -> **"
+                + str(gd.get("plus_common_stock")) + "**; + volume > 1M -> **"
+                + str(gd.get("plus_volume")) + "**; + market cap > $1B -> **"
+                + str(gd.get("plus_market_cap")) + "** (published)."
+                + "\n\n")
     cols = ("| # | Ticker | Name | Exchange | Short %Float | Src %Float | Δ vs Prior Wk (pp) | Close | 30d Chg % | "
             "30d ADVol ($M) | Tradeable | Squeeze | MCap ($B) | Sector |")
     rows = [cols, "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]

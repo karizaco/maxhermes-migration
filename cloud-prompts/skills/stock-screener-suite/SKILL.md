@@ -2903,6 +2903,17 @@ markdown. A hand-typed price is a defect, not a style choice.
    **A coverage line written by the same agent that fetched the rows
    (`rows_passing = len(rows)`) is a CLAIM, not a measurement:** it can never disagree
    with itself, so the truncation guard it appears to provide is vacuous.
+   **Publish the GATE SET and its MEASURED DECOMPOSITION.** Filter O is FOUR gates, not
+   one: `short_percent_float > 20%` AND `type = 'Common Stock'` AND `market_cap > $1B`
+   AND `volume > 1,000,000` on the resolved date. A reader who sees the universe move
+   91 -> 119 must be able to tell a screen change from a gate change, so the artifact
+   publishes the gate set AND the decomposition measured by ONE COUNT query on the same
+   snapshot (short > 20% only -> N; + Common Stock -> N; + volume > 1M -> N;
+   + market cap > $1B -> N = published). Measure it with a separate COUNT query and pass
+   it to the engine with `--gate-decomposition-json`; the engine publishes it in the
+   short-float coverage paragraph and in the JSON companion (`screen_gate_set`,
+   `gate_decomposition`). Measured 2026-12-05 (data date 2026-12-04): 365 -> 353 -> 209
+   -> 119 published.
    **Do NOT measure the count with a separate `COUNT(*)` query and expect it to hold:**
    `ownership_stats` is a LIVE snapshot, and measured 2026-11-19 **16 names crossed the
    20% short-float gate in 40 minutes** on the same data date. If the collected rows and
@@ -3006,6 +3017,7 @@ markdown. A hand-typed price is a defect, not a style choice.
 | `squeeze_candidate` | `YES` only when short > 50% AND the verdict is `TRADEABLE` **AND the independent source does not dispute the short position**; `CONTESTED` when the cross-check DIVERGES (two of the four candidates published on 2026-11-14 were wrong by 9x and 21x on the share count); `NO` otherwise. |
 | `src_short_pct_float` / `xcheck_verdict` | the independent source's own short % of float, and its verdict (`AGREE` / `DIVERGES` / `NO_DATA` / `NOT_CROSS_CHECKED`), published **on the row** — the disagreement belongs next to the number, not in a separate block. |
 | `coverage_pct` / `coverage_floor_pct` | how much of the published universe the cross-check actually covered, and the floor it must clear (80%). |
+| `screen_gate_set` / `gate_decomposition` | the documented filter-O gate set, and the MEASURED decomposition of it (short-only -> +Common Stock -> +volume -> +market cap), so a universe change is distinguishable from a screen change. |
 | `sort_basis` | the table's ORDER, published: the independent source's short % of float (cross-checked names first); names with no cross-check follow, ranked by shibui's figure. **The MEMBERSHIP stays shibui's** — the screen's own definition — so a name the source contradicts stays in the book, flagged, and the reader sees both figures on the row. |
 | `short_float_delta_pp` | the change in short % of float against the prior state snapshot, in percentage points; `NO_PRIOR_SNAPSHOT` when the name was not in it. |
 | `chg_30d_pct` | the price change over the 30-bar window already pulled for the ADVol denominator — it costs NO extra call. |

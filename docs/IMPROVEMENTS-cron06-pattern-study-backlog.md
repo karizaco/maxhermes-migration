@@ -685,3 +685,47 @@ neither does a row-count assertion. The check that catches it is a **value** che
   to the JSON companion (`screen_gate_set`, `gate_decomposition`). The decomposition is
   measured by its own single COUNT query on the same snapshot — it is not a number the
   fetcher wrote about itself.
+
+## 11. The gate set and its decomposition (2026-12-05)
+
+Three findings from the 2026-12-05 fire, all about one thing: the reader must be able to
+tell a UNIVERSE change from a SCREEN change.
+
+### 11.1 The engine on main could not reproduce the artifact the 2026-11-28 fire published
+
+The 2026-11-28 artifact (`daily-screens/2026-11-28/cron06-refresh.json`) carries
+`screen_gate_set` and `gate_decomposition` — §10.4 says that fire added them.
+The engine published in `cloud-prompts/_shared/cron06_refresh.py` on main does NOT write either
+field, and `tools/check_cron06_artifact.py` does not require them, so nothing failed: the artifact
+shape silently regressed between two consecutive fires and the checker could not see it,
+because it has no clause for "the last fire published a field this one does not". The
+2026-12-05 run published both fields by patching the rendered artifact — a workaround, not
+a fix.
+
+**Fix (in the engine, so the next fire publishes it by itself):** a new optional
+`--gate-decomposition-json` argument, `screen_gate_set` + `gate_decomposition` in the JSON
+companion, and the gate-set paragraph in the short-float coverage block. The argument is
+optional, so the contract test still passes without it: `python3 tools/test_cron06_contract.py` → 22
+mutations, all caught.
+
+### 11.2 `references/filters.md` §O did not list the common-stock gate
+
+The canonical filter-O SQL had three gates. The ENGINE's own published coverage line says
+"Common Stock with `short_percent_float > 20%`", the skill's §8b table calls filter O "common stock
+with …", and the 2026-11-28 artifact published `type = 'Common Stock'` as part of the gate set — so
+the file was the odd one out, and a run that followed it literally publishes names the
+artifact prose does not describe. Measured on the 2026-12-04 session: three gates → **123**
+names, four gates → **119** published. Fixed in §O (the `g.type = 'Common Stock'` predicate and the
+`general_info` join are now in the canonical SQL, with the history in a comment).
+
+### 11.3 `stockanalysis.com` publishes "n/a" for Short % of Float on some names — the SHARES still cross-check
+
+Measured 2026-12-05: SMMT, RUM and GGAL carry `Short % of Float` = "n/a" at the source (it has no
+float figure for them) while still publishing Short Interest in SHARES, Short % of Shares
+Out and the short ratio. A cross-check parser that requires the float percentage drops
+those names — coverage was 117 of 119. But a short-interest PERCENTAGE cannot be
+cross-checked anyway, only the SHARES can (the two float definitions differ), so the share
+count alone is a valid cross-check: passing those names with `short_pct_float = null` took coverage
+to **119 of 119 (100%)**, and SMMT (ratio 0.97) and RUM (0.79) both come back AGREE. The
+rule for the parser: require `shortInterest`; treat a non-numeric `shortFloat` as "no float
+percentage at the source", NOT as "no figure".

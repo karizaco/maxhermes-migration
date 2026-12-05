@@ -605,10 +605,18 @@ with ETFs and SPACs that also have an `ipo_date`.
 fraction** (0.15 means 15%), and values above 1.0 occur.
 
 ```sql
--- Highest short interest as a share of float, with liquidity and size gates
+-- Highest short interest as a share of float, with liquidity and size gates.
+-- FOUR gates, not one: the short-interest gate, the COMMON-STOCK gate, the liquidity
+-- gate and the size gate. The common-stock gate was missing from this file until
+-- 2026-12-05, while the engine's published coverage line already said "Common Stock
+-- with short_percent_float > 20%" - so a run that followed the FILE literally published
+-- names the engine and the artifact prose did not describe (123 vs 119 names on the
+-- 2026-12-04 session). The 2026-11-07 run (374 names) applied only the short-interest
+-- gate; the documented four gates gave 134 on 2026-11-14 and 119 on 2026-12-04.
 SELECT o.symbol, o.short_percent_float, o.shares_float, o.percent_institutions,
        v.market_cap, q.volume
 FROM shibui.ownership_stats o
+JOIN shibui.general_info g ON g.symbol = o.symbol
 JOIN (
   SELECT symbol, market_cap FROM shibui.valuation
   WHERE date = (SELECT MAX(date) FROM shibui.valuation WHERE date <= '{resolved_date}')
@@ -616,6 +624,7 @@ JOIN (
 JOIN shibui.stock_quotes q
   ON q.symbol = o.symbol AND q.date = '{resolved_date}'
 WHERE o.short_percent_float > 0.20
+  AND g.type = 'Common Stock'
   AND v.market_cap > 1000000000
   AND q.volume > 1000000
 ORDER BY o.short_percent_float DESC
