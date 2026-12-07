@@ -1068,3 +1068,105 @@ after the artifact is pushed, the venue print is the outlier on the thin names (
 2026-12-03: 3,189 of 4,869 rows changed, 619 of them by more than 0.5%). The artifact for
 2026-12-04 publishes the venue's print and discloses the gap; a later consolidated publication would
 refine it, exactly as a later repair refines a prior session.
+---
+
+## 2026-12-07 — the change % anchor needs the EXCHANGE'S OWN record for the PRIOR session, and a split is detectable without the event feed
+
+**Two measured defects in the 2026-12-07 fire, both in the `change_pct` anchor, both fixed
+before the artifact was published.**
+
+### 1. A FORWARD SPLIT was published as an ex-distribution (-69.34% that was really -8.02%)
+
+**SITM did a 3-for-1 forward split on 2026-12-07.** The evidence is arithmetic, not a press
+release: the exchange's own 12-04 close of **424.31 divided by 3 equals the quote service's
+141.43652 to five decimals**, and today's close of 130.10 sits on the post-split basis. The
+derive stage's rule reads a quote prior close BELOW the published prior close as
+"ex-distribution", so a **$11.8bn** issuer was published as a **-69.34% crash**. The bridge's
+independent reading says **-8.02%**.
+
+The rule's real gap: it only handled a REVERSE split (the quote prior close ABOVE the published
+prior close). A forward split takes the quote prior close BELOW it, which is indistinguishable
+from a distribution by that rule alone — and the two need opposite treatment: a distribution's
+price change STANDS on the published basis (the drop is mechanical), while a split's price change
+must be re-measured on the split-adjusted basis (the raw closes are not comparable at all).
+
+**The split-event feed is not a sufficient detector.** Yahoo's `events=split` carried only
+**five** of the session's six splits: **OPNW did an unreported 1-for-10 REVERSE split** (its
+price went 0.4599 to 4.69 across the session) and the feed said nothing, because it carried only
+OPNW's older 2026-09-29 split. A rule that trusts the feed will publish OPNW's move on the raw
+basis and read it as a ~900% move.
+
+**The detector that works is the RATIO, and it needs no new source.** The quote service's prior
+close is SPLIT-ADJUSTED; the exchange's record and the vendor's bar are RAW. So a split shows up
+as a clean scale ratio between them (2, 3, 1.5, 4, 5, 6.5, 7, 10, 12, 15, 17.5, 20, 30, 200 and
+their reciprocals, matched within 2%), while a dividend moves the ratio by a few percent at
+most — the two classes never collide. The 2026-12-07 run detected **7** splits by ratio
+(6 with an event, OPNW without) and each was confirmed against the exchange's record.
+
+### 2. The prior session's published close is wrong on 552 rows — adjudicate it against the exchange
+
+**The prior session's file (2026-12-04) was built on the VENUE's `/info` settled print**, because
+the exchange's consolidated table had not published that session's row at the fire hour — its own
+Source health says so. On thin names that print disagrees with the exchange's own record:
+**538 of the prior session's published closes are contradicted by more than 0.5%** (worst: GOVX
+9.37 to 8.31, LSTA 14.64 to 16.25, IHT 0.8935 to 0.9798 — 11.3% on GOVX). Every one of the 552
+rows the run re-anchored was corroborated by **the vendor's bar AND the quote service together**
+(434 of them; the rest by one of the two) — the published prior close is the outlier, never the
+exchange.
+
+This is the **2026-11-23 NVDA repair** generalised, and it needs one thing the derive stage does
+not have: **the prior session's consolidated record**. The derive stage could only adjudicate
+against the quote service and the bar, so it mislabelled the gap rows `EX_DISTRIBUTION` (which
+EXCLUDES them from the movers table and from the headline). **Pulling the prior session's
+consolidated table is the fix**: it is the exchange's own record, it settles the question, and it
+converts those rows to `PRIOR_CLOSE_SUPERSEDED` — measured on the corroborated close, with the
+row saying that the prior session's file cannot reproduce it.
+
+### The rule the run applied (per row, every step evidence-gated)
+
+1. **A split intervened** -> anchor = the quote service's split-adjusted prior close; flag
+   `SPLIT_ADJUSTED`. The exchange's RAW record is never the anchor for such a row — it is not
+   comparable to today's post-split close. *(7 rows)*
+2. **No split, and the exchange's record contradicts the published prior close by >0.5%, and the
+   vendor's bar corroborates the exchange** -> anchor = the exchange's record; flag
+   `PRIOR_CLOSE_SUPERSEDED`. *(531 rows)*
+3. **No split, and the exchange CONFIRMS the published prior close** -> the published close
+   stands. If the quote prior sits >0.5% below it, that is a genuine distribution: the price
+   change stands on the published basis and the row is flagged `EX_DISTRIBUTION`. *(3,858 rows
+   confirmed, 4 genuine distributions)*
+4. **The exchange disagrees and NOTHING corroborates it** -> the value is left as published and
+   the row is disclosed as unresolved. *(3 rows: DETX, DLPN, PRSO)*
+5. **No exchange record** -> the derive stage's own value and flags stand untouched. *(460 rows)*
+
+Every step re-derives `change_pct` AND `gap_pct` from the SAME anchor, so a gap and a change are
+never measured against different sessions.
+
+### What this run measured, and the numbers worth keeping
+
+- **552 rows** carry `PRIOR_CLOSE_SUPERSEDED`; **9** carry `SPLIT_ADJUSTED`; **9** are genuine
+  `EX_DISTRIBUTION` (down from 26 — the other 17 were mislabelled distributions whose published
+  prior close the exchange contradicts).
+- **372 rows had their published change % rewritten.**
+- The **settle probe hit its 12-round bound** (763 symbols changed after pass 1, 0 venue moves),
+  so the mandatory repair pass ran and moved **3,995 session bars** (1,148 closes, 2,847
+  volume-only, **12 bars that had not arrived at all**) — the third consecutive session where the
+  bar keeps ingesting for over an hour after the close.
+- The **consolidated table served 0 of 4,859 records for this session** (re-probed at 17:37 ET
+  and still absent), so the artifact ships on the venue's settled print and says so — exactly as
+  the 2026-12-04 fire did.
+- The gate passed **34/34** on the repaired artifact, and both files were verified byte-identical
+  on `origin/main` through the **blob API** (not the contents API, which is CDN-cached).
+
+### The transferable lesson
+
+**A change % is only as good as the anchor it is measured against, and the archive's own prior
+close is not automatically the right anchor.** The prior session's file can be wrong for a
+reason that has nothing to do with this session — a corporate action, or a venue print that the
+exchange's own record contradicts. The adjudication needs the **exchange's own record for the
+prior session**, and it needs a **split detector that does not trust the split-event feed**.
+
+**A rule that is applied without a source can misfire on the case it was never written for.**
+The derive stage's split rule was written for a reverse split and silently misfiled a forward
+split as a distribution — publishing a fictitious crash on a $11.8bn issuer. The discriminator
+between "the price fell" and "the share count changed" is not the SIGN of the gap; it is the
+RATIO between the split-adjusted and the raw prior close.
