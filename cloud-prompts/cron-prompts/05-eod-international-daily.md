@@ -239,7 +239,9 @@ them, and a report that re-orders itself every morning is unreadable.)
    Excluded: below floor | Excluded: below volume | Excluded: issuer unresolved | Excluded: cap
    mismatch | Carry-over rows | Off-official rows`, with a totals row; the per-reason counts come
    from `_excluded.json`, they are not estimates); the **index levels** table
-   (`Region | Index | Close | Change | Session date | Source`); and the **regional breadth** table
+   (`Region | Index | Close | Change | Session date | Source`, with the `Change` cell the
+   PERCENTAGE change only — never an absolute point change — and the table sorted by percentage
+   change, highest first); and the **regional breadth** table
    (`Region | Rows | Median | Up / down / flat | Min | Max`). The breadth table is what shows that
    an index move and the typical name disagree — report both, never the index alone.
 3. **`## Top movers`** — **one table per region**, one row per name, largest absolute move first
@@ -276,8 +278,11 @@ python3 /workspace/intl_assert.py --dir /workspace/international-eod/{date} ; ec
 A non-zero exit means the artifact is not publishable. Fix the build; do not push.
 
 **The chat reply leads with a markdown table of all 16 region index levels**
-(`region | index | close | change`) — sixteen comparable numeric rows is exactly the case a
+(`region | change | index | close`) — sixteen comparable numeric rows is exactly the case a
 table exists for — then the movers, one ticker per line, then the caveats and the push line.
+**The `change` column is the PERCENTAGE change only (`+0.65%`, `-0.51%`) — never an absolute
+point change — and the table is sorted by percentage change, highest first.** The summary's own
+index levels table follows the same rule: percentage-only change, sorted highest first.
 
 ## GIT PUSH (OPTIONAL)
 
