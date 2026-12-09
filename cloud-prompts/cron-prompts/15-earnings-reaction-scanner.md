@@ -277,12 +277,26 @@ What the pipeline does, and why (read this before changing any of it):
 
 The catalyst budget is **allocated per run, not fixed**: read the split, the cap and the
 ticker list from `/workspace/earnings/<date>-catalyst-targets.json` (`budget`, `budget_total`,
-`budget_cap`). It never exceeds 16 lookups and it is allocated by the evidence gap - the US slice
-covers the rows whose earnings event can still explain today's move (the pipeline dates them from
-Nasdaq's public earnings calendar), the EU/AU/APAC floors are never squeezed because no bulk
-calendar reaches those markets, and whatever the US slice does not need goes to the region with the
-most unexplained rows. Use `web_search` to find the headline for each target (one search per
-ticker; a second only when the first returns nothing usable).
+`budget_cap`). The cap is published in that file - never assume a number. It is allocated by the
+evidence gap - the US slice covers the rows whose earnings event can still explain today's move
+(the pipeline dates them from Nasdaq's public earnings calendar), the EU/AU/APAC floors are never
+squeezed because no bulk calendar reaches those markets, and whatever the US slice does not need
+goes to the region with the most unexplained rows.
+
+**Run the headline harvest FIRST, for every target in one pass** (the skill's step 9 has the exact
+command):
+
+    curl -sSL -o /workspace/news_rss.py \
+      https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/cloud-prompts/_shared/news_rss.py
+    python3 /workspace/news_rss.py harvest \
+      --targets /workspace/earnings/<date>-catalyst-targets.json \
+      --out /workspace/news_candidates.json --window-days 3 --per-source 5
+
+It returns dated candidates (title, description, publisher, link) for EVERY target in a few seconds,
+keyed on the **company name** the targets file publishes. Read those candidates and pick the one
+that explains each move. `web_search` is now the FALLBACK: use it for names the harvest left empty
+or wrong, and to read the report date off the issuer's own release. Never hand-type a company name
+from a ticker - a bare ticker returns the wrong company.
 
 **The pipeline has already covered some rows.** A US row whose report is dated on the scan date or
 the previous session is tiered by the pipeline; a row it covers but that is NOT in your target file
