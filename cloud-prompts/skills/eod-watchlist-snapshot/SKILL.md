@@ -1450,7 +1450,7 @@ rows.
 
 ### The chat reply's index-levels table
 
-The chat reply leads with the same 16 index levels, in the chat's own shape:
+The chat reply leads with the 16 region headline indexes, in the chat's own shape:
 
 ```
 | region | change | index | close |
@@ -1463,9 +1463,9 @@ The chat reply leads with the same 16 index levels, in the chat's own shape:
 - **The column order is `region | change | index | close`** — the move first, so the eye lands on it
   before the level.
 - **The table is sorted by percentage change, highest first.**
-- The chat table carries the same 16 rows as the summary's index levels table; the two differ
-  only in that the chat table drops the session date and the source cell, which stay in the
-  artifact.
+- The chat table carries the 16 region headline indexes. The summary's index levels table carries
+  the same 16 rows plus the TOPIX and the STOXX Europe 600, and keeps the session date and the
+  source cell on every row — so the two tables agree on every number they share.
 
 ### The assertions — run them, do not eyeball them
 
