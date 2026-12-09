@@ -540,7 +540,7 @@ blending the two into one figure.
 
 The house format in `_shared/PROMPT-BLOCKS.md` (`## DELIVERY`) applies — prose opener,
 `### Signal`, `### Method & caveats`, `### Files`, `### Push / errors` — **plus** the four
-rules below. The checker asserts all four.
+rules below. The checker asserts all four. The shared scan line is the first line of the reply and of the artifact, before the prose opener. `### Signal` still stands alone, followed by a blank line. The scan line never blocks the file or the push.
 
 1. **`### Signal` stands alone.** The header on its own line, then a **blank line**, then the
    first bullet. The emitted string contains `### Signal\n\n`. (This defect was real in the

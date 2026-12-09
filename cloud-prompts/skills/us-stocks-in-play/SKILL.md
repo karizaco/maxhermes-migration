@@ -1165,7 +1165,8 @@ controls is the reply's SIZE. **Cap the reply — the artifact carries the rest.
 
 - **At most 8 NAMES in the whole `### Signal` block — not 8 per tier.** Pick them by |move|
   within each tier, biggest first: Tier A, then Soft-A, then Tier C.
-- **The whole reply ≤ 25 lines**, including the prose opener, `### Method & caveats`,
+- **The first line is the shared scan line** from `PROMPT-BLOCKS.md` `## DELIVERY`. It counts toward the 25-line cap. It does not add a name, and a missing subject is `none`, not a skipped file.
+- **The whole reply ≤ 25 lines**, including the scan line, the prose opener, `### Method & caveats`,
   `### Files` and the `### Push / errors` lines.
 - **One clause per name, ≤ ~110 characters**, and the clause carries the CATALYST, not the
   price: `- CBRS +11.22% — record Q3 revenue $210.8m, outlook raised; the gap held into the bell`.

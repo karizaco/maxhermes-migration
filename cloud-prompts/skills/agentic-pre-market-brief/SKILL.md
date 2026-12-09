@@ -771,6 +771,7 @@ additive, and the clustering is what makes a 44 KB artifact navigable.
 - Lines 2 and 3 each name a thing and a condition. "The market is fragile" is neither.
 - The block sits above `## 1. TL;DR`, directly under the title/front-matter block. No prose
   between the heading and the first line.
+- A bold scan line from `PROMPT-BLOCKS.md` `## DELIVERY` may sit between the title and this heading. It is not one of the three lines, and it is not prose between the heading and the first line. If it cannot be formed, write `none` and still publish the three lines.
 
 ### C1b — How the one setup is chosen (and what to publish when there is none)
 

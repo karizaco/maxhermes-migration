@@ -67,7 +67,7 @@ Generates a weekly recap + forward-looking preview. Companion to the pre/post-ma
 
 ### Composition
 
-11. **Write full weekly brief** following template (TL;DR → Recap → Indexes → Sectors → Watchlist → Themes → Macro events → Forward preview → Earnings → Fed speakers → Themes → Watchlist action items → Open research queue → Source health).
+11. **Write full weekly brief** following template (scan line → TL;DR → Recap → Indexes → Sectors → Watchlist → Themes → Macro events → Forward preview → Earnings → Fed speakers → Themes → Watchlist action items → Open research queue → Source health). The scan line is the bold line defined in `cloud-prompts/_shared/PROMPT-BLOCKS.md` `## DELIVERY`. It is also the first line of the chat reply. It does not replace the TL;DR, and `none` does not block the file.
 12. **Write 1-page TL;DR companion** at `*-tldr.md` (Top 5 bullets only, ≤ 80 lines).
 13. **Append audit line** to `research/logs/audit.log` with timestamp, action=`brief_rendered`, target=`weekly:<isoweek>`.
 

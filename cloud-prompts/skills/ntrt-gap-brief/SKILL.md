@@ -56,7 +56,7 @@ Generates the weekday pre-market gapper brief. Replaces the paused `ntrt-pre-mar
 - **The chat reply follows the shared `## DELIVERY` block** in
   `cloud-prompts/_shared/PROMPT-BLOCKS.md` — prose opener, then `### Signal`,
   `### Method & caveats`, `### Files`, `### Push / errors`. Do **not** invent a reply
-  layout for this routine; the shared block is the fleet standard.
+  layout for this routine; the shared block is the fleet standard. Its scan line is the first line of the reply and of the artifact. It is not a new section. Do not add, drop, or reorder the sections below because of it, and do not skip the file if the subject is `none`.
 
 ---
 

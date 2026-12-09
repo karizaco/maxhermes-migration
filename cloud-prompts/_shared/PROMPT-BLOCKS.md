@@ -523,6 +523,17 @@ machine-read rather than read by a human: #07 (a fixed status line), #90 (an aud
 from their own prompt — do not "fix" them to this one. The list, with the reason for each,
 is in `cloud-prompts/cron-prompts/README.md`.
 
+0. **Scan line** — the first line of the chat reply, and the first line of the narrative artifact after its H1 title. Nothing comes before it except YAML front matter and the title. One bold line, not a heading:
+
+   `**OK · {subject} · {caveat}**`
+   `**DEGRADED {n} · {subject} · {caveat}**`
+   `**SKIPPED · {subject} · {caveat}**`
+   `**FAILED · {subject} · {caveat}**`
+
+   `OK` means the artifact was written and `degraded_sources` is 0 or absent. `DEGRADED {n}` means the artifact was written and n sources were degraded; n equals that count. `SKIPPED` means no market artifact was expected. `FAILED` means the artifact is missing or the push did not verify. `{subject}` is one name or `none`, at most 8 words. `{caveat}` is one clause, at most 12 words. Neither contains ` · `, so the line has exactly two separators. Do not put it inside a table or inside `## Bottom line`.
+
+   This line is added in front of items 1-5. Those items remain required. Do not abort, skip the artifact, skip the push, or change the skill procedure because of this line. If you cannot name the subject, write `none` and continue. One new conversation per fire. Do not open or append to an earlier conversation. The five machine-read exceptions above keep their own reply body; this item does not rewrite them.
+
 1. **Prose opener** — 2-4 sentences: the headline finding of the run, then the caveat that most
    changes how it should be read. Complete sentences; no label lists, no clipped fragments.
 2. **`### Signal`** — tiered bullets, ONE ticker per line, each line a short clause naming the
