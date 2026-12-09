@@ -7,10 +7,10 @@ description: >-
   that gapped today after being flat yesterday), plus EU/UK intraday movers
   (live session at 08:00 ET), plus Australia (ASX) prior-session movers
   (closed ~6h before scan). Surfaces pre-market gaps, AMC reactions, EU
-  intraday reactions, ASX reactions, and catalysts. Uses TradingView
-  screen_stocks + stock_screener + stock_extended_hours + combined_analysis +
-  financekit earnings_calendar + stocktwits. Runs weekdays 08:00 ET, after the
-  pre-market brief.
+  intraday reactions, ASX reactions, and catalysts. Uses the TradingView PUBLIC
+  screener (the `mcp__tradingview-advanced__*` tools are absent in this runtime) and
+  the shared `news_rss.py` headline harvest for catalysts. Runs weekdays 08:00 ET,
+  after the pre-market brief.
 ---
 
 ## Scheduled-run conversation title (FIRST ACTION)
@@ -737,13 +737,19 @@ For each company, if it appears on multiple primary exchanges:
 
 ### Earnings calendar data — coverage and fallback
 
-| Region | Earnings source | Reliability |
+**THE TOOLS IN THE OLD TABLE ARE GONE. Do not look for them.** Measured 2026-12-09:
+
+| Old path | Status in this runtime |
+|---|---|
+| `mcp__financekit__earnings_calendar` | **NOT REGISTERED** — no tool, not on the MCP bridge. The pipeline dates US reports from Nasdaq's public earnings calendar instead. |
+| `mcp__tradingview-advanced__combined_analysis` | **NOT REGISTERED**, and the scanner columns it would read (`news`, `news_headlines`, `combined_analysis`, `headlines`, `news_feed`) all return **NULL** for every real mover. |
+| `mcp__stocktwits__symbol_stream` | Not a direct tool. The server IS reachable as `python3 mcp_bridge.py stocktwits symbol_stream <args.json>` — **US-only** and social, so it is a fallback, never primary. |
+
+| Region | Earnings / catalyst source | Reliability |
 |---|---|---|
-| US (Pass A + B) | `mcp__financekit__earnings_calendar(symbol)` | ✅ Reliable — primary tool for US earnings-driven tagging |
-| EU primary listings | `mcp__tradingview-advanced__combined_analysis(symbol, exchange, timeframe=1D)` | ⚠ Partial — news headlines include earnings mentions but no structured calendar. Tag as earnings-driven (Y) only if the top headline clearly mentions "earnings", "results", "Q1/Q2/Q3/Q4", "beats", or "misses" |
-| AU (ASX) | `mcp__tradingview-advanced__combined_analysis(symbol, exchange='ASX', timeframe=1D)` | ⚠ Partial — same as EU; ASX-listed companies typically report in their FY half (Feb/Aug) or quarterly for the largest names. Headline detection same keywords. |
-| EU / AU (fallback) | `mcp__tradingview__screen_stocks` with `earnings_release_next_date` filter | ⚠ Try first; if the field is rejected by the tool, fall back to news-only |
-| EU / AU (deeper fallback) | `mcp__stocktwits__symbol_stream(symbol, limit=15)` | ⚠ Use only when both above fail — community messages may surface earnings threads |
+| All regions | `news_rss.py harvest` — Bing News RSS keyed on the **company name** | ✅ Primary. 16 targets in ~3 s; 90% of the catalysts the 08:00 run recorded (18/20 over two dates). Carries a description, so most cells need no second fetch. |
+| All regions (fallback) | `web_search` on the issuer IR domain | ✅ Use for names the harvest left empty or wrong, and to read the report date off the issuer's own release. |
+| US (optional cross-check) | Bitget `equity_calendar` (`mcp__bitget__read`) | ⚠ Independent second US calendar — `perf_report_dsclsr_date` + `perf_report_fore_dsclsr_date`. Shared **1 call/s** limit, so only for names where Nasdaq is silent. |
 
 **Known gap:** TradingView's API exposes earnings calendar data in its web UI (you can see it on each stock page), but the underlying field is not confirmed to be reachable via the MCP `screen_stocks` filter syntax. Until that's tested end-to-end, EU and AU earnings-driven tagging is best-effort. The brief explicitly notes this gap in source health.
 
@@ -786,23 +792,63 @@ Major ASX names with off-cycle quarterly reports (CSL, CBA, BHP, RIO, NAB) repor
    - `ASX_NOTABLE` = |intraday change %| 2.5–3% → headline (one-liner if many)
    - `ASX_QUIET` = within ±2.5% → not surfaced (closed session, less noise than EU but still no need to dump 50 names)
 
-9. **Catalyst lookup — US (cap 5 calls):** for each AMC_REACTION + top 3 PRE_GAP by |pre-market %|:
-   - `mcp__financekit__earnings_calendar(symbol)` → if most recent earnings date within 7d, mark earnings-driven (Y); else N.
-   - If Y: `mcp__stocktwits__symbol_stream(symbol, limit=15)` → top message by likes = catalyst.
-   - If N: write "non-earnings move", skip symbol_stream.
-   - If both unclear: write "no fresh catalyst found" (hard rule).
+9. **Catalyst lookup — ONE harvest for every region.** The pipeline publishes the target list,
+   the budget split **and the company name** in `earnings/<date>-catalyst-targets.json`. Fetch the
+   shared helper and run it once:
 
-10. **Catalyst lookup — EU (cap 3 calls):** for top 3 EU_REACTION by |change %|:
-    - Step 4's `combined_analysis` already returned news_headlines. Reuse that field.
-    - Apply earnings-keyword test: if top headline contains "earnings", "results", "Q1/Q2/Q3/Q4", "beats", "misses", "reports", "guidance" → mark earnings-driven (Y); else N.
-    - Use the headline itself as the catalyst text.
-    - Source health line: `eu_earnings_detection_method=combined_analysis_keywords`.
+   ```bash
+   curl -sSL -o /workspace/news_rss.py \
+     https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/cloud-prompts/_shared/news_rss.py
+   python3 /workspace/news_rss.py harvest \
+     --targets /workspace/earnings/<date>-catalyst-targets.json \
+     --out /workspace/news_candidates.json --window-days 3 --per-source 5
+   ```
 
-11. **Catalyst lookup — AU (cap 2 calls):** for top 2 ASX_REACTION by |change %|:
-    - Step 5's `combined_analysis` already returned news_headlines. Reuse that field.
-    - Same earnings-keyword test as EU.
-    - ASX-specific keywords to add: "interim", "half-year", "full-year", "dividend", "ASIC" (regulator), "iron ore", "lithium", "gold" (commodity-driven moves).
-    - Source health line: `au_earnings_detection_method=combined_analysis_keywords`.
+   It queries **Bing News RSS** for every target and writes `news_candidates.json` — per ticker,
+   up to 5 dated candidates with title, description, publisher and link. Measured 2026-12-09:
+   **16 targets in ~3 s, and 90% of the catalysts the 08:00 run recorded** (18 of 20 across two
+   dates). A name with nothing in the window is retried once at 7 days; a name still empty after
+   that is a real `no fresh catalyst found`, not a source failure.
+
+   **Read the candidates, not the web.** For each target pick the candidate that explains the
+   move and write it into the catalog cell. `web_search` is now the FALLBACK for names the
+   harvest left empty or wrong — it is no longer the first move. The two misses in the measured
+   runs were a sector-wide move with no company headline (correct verdict: `no fresh catalyst
+   found`) and one story Bing buried (fixed by one `web_search`).
+
+   **The company name is the search key — never a hand-typed name from a ticker.** The helper
+   reads `company` from the targets JSON. A bare ticker returns the wrong company: `CHG` returned
+   bookstore news, `BO` returned Borr Drilling instead of Bang & Olufsen, `III` returned a
+   chemical firm instead of Triple i Logistics.
+
+   **`--google` is OFF by default — leave it off.** It adds Google News RSS, which answers HTTP
+   429 to a User-Agent that identifies as an automated reader, so it can only work by sending a
+   browser User-Agent. Enable it only if the operator has decided that.
+
+10. **The earnings-keyword test still applies to whatever the harvest returns.** If the chosen
+    headline contains "earnings", "results", "Q1/Q2/Q3/Q4", "beats", "misses", "reports",
+    "guidance" → `Y`; else `N`. AU adds "interim", "half-year", "full-year", "dividend", "ASIC"
+    (regulator), "iron ore", "lithium", "gold" (commodity-driven moves).
+    Source health line: `catalyst_detection_method=news_rss_bing`.
+
+11. **The report date still comes from the issuer's own release.** Bing's description is enough
+    for the headline, but for a name flagged `Y` open the issuer release once (a `web_search` on
+    the issuer IR domain) to read the date and the figures. The catalog's `Report date` column
+    takes that date and the headline carries it as `(reported YYYY-MM-DD)`.
+
+11b. **Bitget `equity_calendar` — an OPTIONAL independent US report-date cross-check.**
+    `mcp__bitget__read({"name": "equity_calendar", "params": {"symbol": "THO"}})` returns
+    `perf_report_dsclsr_date` (the report date), `perf_report_fore_dsclsr_date` (the NEXT one),
+    `report_type_name`, `period_ending` and `is_trading_time`. Use it ONLY for US names where
+    Nasdaq's calendar is silent or disagrees with the researched date — never for the whole board.
+    **The service allows 1 call per second for everyone sharing it**, so a bulk sweep is not
+    possible; 5-10 targeted calls are fine. `equity_calendar` answers "when did this name report",
+    not "who reports next" (it returned HTTP 204 for NVDA over a forward window).
+    **If the Bitget tools are not in the tool list, skip this step silently — it is not an error
+    and must not be counted in `errors:` / `degraded_sources:`.** Bitget never overrides a
+    researched date or Nasdaq's published date; a disagreement is worth one `web_search`, not a
+    silent overwrite. `equity_price_quote` carries NO as-of timestamp, so it can never be used as
+    a settle — cross-check only.
 
 12. **Sort** by max(|pre-market|, |post-market|) for US, by |intraday %| for EU and AU. Each section sorted independently.
 
