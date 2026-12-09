@@ -789,9 +789,7 @@ the choice is a RULE, and the rule is published so a reader can audit the pick.
 | The book | pre-market volume ≥ **5%** of the 30-day average | a +21% print on 3.98% of ADV is a thin book, not a market |
 | Size | published market cap ≥ **$100M** | Gate B |
 
-**If NOTHING clears the filter, the Bottom line SAYS SO.** Line 1 still names a level and its
-invalidation (the contract requires it) and still names the closest candidate, but it states
-that nothing qualified and says which test the candidate failed. Measured 2026-11-12: **zero**
+**If NOTHING clears the filter, the Bottom line SAYS SO.** Line 1 still starts with `The one setup` and contains `Nothing qualified`. It names the closest candidate and the test that candidate failed. It does not invent a trigger level or an invalidation. A manufactured level is a false setup. Measured 2026-11-12: **zero**
 names cleared all six tests. The closest were KYTX (sourced non-binary catalyst, holding its
 pre-market high, but only **3.98% of ADV**), LUNR (**16.48% of ADV** but 3.6% off its
 pre-market high) and AVEX (4.45% of ADV and 7% off the high).

@@ -301,12 +301,17 @@ def check_bottom_line(lines):
                             f"`{label.capitalize()}` — the labels are literal and ordered")
     if bullets:
         first = bullets[0]
-        if not re.search(r"\d", first):
-            problems.append("the 'one setup' line carries no number — a setup without a "
-                            "level is an opinion")
-        if not re.search(r"invalidat", first, re.I):
-            problems.append("the 'one setup' line does not state its invalidation — "
-                            "the contract requires the level AND what kills it")
+        if re.search(r"nothing qualified", first, re.I):
+            if re.search(r"invalidat", first, re.I):
+                problems.append("the 'one setup' line says nothing qualified but still "
+                                "states an invalidation — do not invent a level")
+        else:
+            if not re.search(r"\d", first):
+                problems.append("the 'one setup' line carries no number — a setup without a "
+                                "level is an opinion")
+            if not re.search(r"invalidat", first, re.I):
+                problems.append("the 'one setup' line does not state its invalidation — "
+                                "the contract requires the level AND what kills it")
         for n in (1, 2):
             if n < len(bullets) and len(bullets[n]) < 40:
                 problems.append(f"Bottom line line {n + 1} is too thin to act on "

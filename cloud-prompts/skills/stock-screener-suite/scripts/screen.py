@@ -2207,6 +2207,16 @@ def write_per_stylist_markdown(
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _breadth_line(path: Path, regime: dict) -> str:
+    snap = path.parent / "breadth-snapshot.md"
+    if snap.is_file():
+        text = snap.read_text(encoding="utf-8", errors="replace")
+        date_line = next((ln.strip() for ln in text.splitlines() if ln.strip().lower().startswith("date:")), "")
+        extra = (" (%s)" % date_line) if date_line else ""
+        return "breadth: see %s%s" % (snap.name, extra)
+    return "breadth: %s (regime; breadth-snapshot.md absent)" % regime.get("breadth_pct_spx", "absent")
+
+
 def write_summary(
     path: Path,
     regime: dict,
@@ -2230,6 +2240,8 @@ def write_summary(
         "# Daily sweep summary",
         "",
         f"Generated {date_cls.today().isoformat()}",
+        f"data session: {t1_data_as_of or fresh_data_as_of or 'UNSET'}",
+        _breadth_line(path, regime),
         "",
     ]
     if t1_data_as_of:

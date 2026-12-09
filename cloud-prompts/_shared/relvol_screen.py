@@ -429,13 +429,41 @@ def money(strike, side, spot):
 
 
 # ---------------------------------------------------------------- bias tag
+def fmt_ratio(ratio):
+    if ratio is None:
+        return "unavailable"
+    try:
+        if ratio == float("inf"):
+            return "unavailable"
+    except TypeError:
+        return "unavailable"
+    return "%.2f" % ratio
+
+
+def round_ratio(ratio, nd=2):
+    """A missing or infinite put/call ratio is not a number to publish."""
+    if ratio is None:
+        return None
+    try:
+        if ratio == float("inf") or ratio != ratio:
+            return None
+    except TypeError:
+        return None
+    return round(ratio, nd)
+
+
 def tag_from_ratio(ratio):
     """The FIXED bias-tag rule: the tag names the side that DOMINATES the ratio.
 
     put/call < 0.85 -> CALL, > 1.20 -> PUT, otherwise MIXED.
     """
     if ratio is None:
-        return "MIXED"
+        return "UNAVAILABLE"
+    try:
+        if ratio == float("inf"):
+            return "UNAVAILABLE"
+    except TypeError:
+        return "UNAVAILABLE"
     if ratio < BIAS_CALL_BELOW:
         return "CALL"
     if ratio > BIAS_PUT_ABOVE:
@@ -459,12 +487,20 @@ def audit_bias_tag(rows, label, published_tag, published_ratio):
     """
     c = sum(r["vol"] for r in rows if r["side"] == "C")
     p = sum(r["vol"] for r in rows if r["side"] == "P")
-    ratio = (p / c) if c else float("inf")
-    expected = tag_from_ratio(ratio)
-    if expected != published_tag or abs(ratio - published_ratio) > 0.005:
+    if c <= 0:
+        ratio = None
+        expected = "UNAVAILABLE"
+    else:
+        ratio = p / c
+        expected = tag_from_ratio(ratio)
+    if (published_tag == "UNAVAILABLE" and expected == "UNAVAILABLE"
+            and published_ratio is None):
+        return expected
+    if (expected != published_tag or ratio is None or published_ratio is None
+            or abs(ratio - published_ratio) > 0.005):
         raise BiasTagMismatch(
-            f"{label}: published tag {published_tag} / ratio {published_ratio:.4f} but the rows "
-            f"re-derive to {expected} / {ratio:.4f} (calls {c:,.0f}, puts {p:,.0f})")
+            f"{label}: published tag {published_tag} / ratio {fmt_ratio(published_ratio)} but the rows "
+            f"re-derive to {expected} / {fmt_ratio(ratio)} (calls {c:,.0f}, puts {p:,.0f})")
     return expected
 
 
@@ -552,6 +588,25 @@ def parse_watchlist(text):
 
 
 # ---------------------------------------------------------------- main
+
+def zero_chain_failure(parsed_count, errors, no_series):
+    """Zero parsed chains are a failed probe, not an empty market.
+
+    A 403, a 429, a Cloudflare challenge, or a zero-row answer must not
+    become a put/call ratio. A partial parse stays a normal run: the
+    source-failure list already names what did not come back.
+    """
+    if parsed_count:
+        return None
+    return {
+        "status": "FAILED",
+        "put_call": None,
+        "reason": "blocked_probe" if errors else "zero_parsed_underlyings",
+        "errors": list(errors),
+        "no_listed_series": list(no_series),
+    }
+
+
 def self_test():
     """Prove the bias-tag self-check BITES. A guard that cannot fail is decoration.
 
@@ -581,6 +636,29 @@ def self_test():
         else:
             print(f"self-test FAILED: {label} — a wrong tag ({wrong}) was accepted", file=sys.stderr)
             return 1
+    zero_rows = [row("P", 1000)]
+    if tag_from_ratio(None) != "UNAVAILABLE" or fmt_ratio(float("inf")) != "unavailable":
+        print("self-test FAILED: an infinite or missing ratio is still publishable", file=sys.stderr)
+        return 1
+    if round_ratio(None) is not None or round_ratio(float("inf")) is not None:
+        print("self-test FAILED: round_ratio published a missing ratio", file=sys.stderr)
+        return 1
+    audit_bias_tag(zero_rows, "zero-calls", "UNAVAILABLE", None)
+    for bad_tag, bad_ratio, why in (("PUT", None, "a PUT tag"), ("UNAVAILABLE", 99.0, "a numeric ratio")):
+        try:
+            audit_bias_tag(zero_rows, "zero-calls", bad_tag, bad_ratio)
+        except BiasTagMismatch:
+            pass
+        else:
+            print("self-test FAILED: zero-call slice accepted %s" % why, file=sys.stderr)
+            return 1
+    blocked = zero_chain_failure(0, ["chain_AAPL:rate_limited_or_challenge"], [])
+    if not blocked or blocked.get("status") != "FAILED" or blocked.get("put_call") is not None:
+        print("self-test FAILED: a blocked probe was not FAILED", file=sys.stderr)
+        return 1
+    if zero_chain_failure(3, ["chain_AAPL:rate_limited"], []) is not None:
+        print("self-test FAILED: a partial parse was treated as a dead probe", file=sys.stderr)
+        return 1
     print(json.dumps({"self_test": "passed", "cases": [c[0] for c in cases],
                       "engine_rev": ENGINE_REV, "marker": "RELVOL_SCREEN_V2",
                       "floor_disclosure": f"FLOOR_DISCLOSURE_V{FLOOR_DISCLOSURE_V1}",
@@ -625,8 +703,33 @@ def main():
     for s in names:
         names[s]["rows"] = chains[s]["rows"]
     log(f"chains ok: {len(names)}/{len(uni)}")
+    failed_probe = zero_chain_failure(len(names), errors, no_series)
+    if failed_probe:
+        log("CHAIN PROBE FAILED: zero underlyings parsed; not an empty market. No put/call ratio computed.")
+        body = "\n".join([
+            "# Unusual options flow - %s FAILED" % args.date,
+            "",
+            "status: FAILED",
+            "put/call: unavailable",
+            "",
+            "A blocked or empty chain probe is not an empty market. Zero underlyings parsed "
+            "(%s). No put/call ratio was computed." % failed_probe["reason"],
+            "",
+            "failures: " + ("; ".join(errors[:12]) if errors else "none"),
+            "no listed series: " + (", ".join(sorted(no_series)) if no_series else "none"),
+            "",
+        ]) + "\n"
+        if args.out:
+            parent = os.path.dirname(args.out)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(body)
+        print(json.dumps({"ok": False, "out": args.out, "underlyings": 0, **failed_probe}, indent=1))
+        return 4
 
     # baseline: previous + current month
+
     months = sorted({(session.year, session.month), ((session - datetime.timedelta(days=32)).year,
                                                       (session - datetime.timedelta(days=32)).month)})
     hist, ok_months = fetch_month_hist(months)
@@ -700,7 +803,10 @@ def main():
     def slice_stats(rows):
         c = sum(r["vol"] for r in rows if r["side"] == "C")
         p = sum(r["vol"] for r in rows if r["side"] == "P")
-        ratio = (p / c) if c else float("inf")
+        if not rows or c <= 0:
+            return dict(rows=len(rows), c=int(c), p=int(p), ratio=None, tag="UNAVAILABLE",
+                        pc=0.0, pp=0.0, pr=None)
+        ratio = p / c
         tag = tag_from_ratio(ratio)
         pc = sum(r["vol"] * r["theo"] for r in rows if r["side"] == "C")
         pp = sum(r["vol"] * r["theo"] for r in rows if r["side"] == "P")
@@ -814,21 +920,21 @@ def main():
     W(f"coverage_floor_scope: {scope_line}")
     W(f"series_book_universe: the {len(PASS_B)} Pass-B mega-caps ({', '.join(PASS_B)}) — legacy absolute "
       f"method, continuity with the published put/call series since 2026-10-16")
-    W(f"series_book_bias: {leg_stats['tag']} (put/call {leg_stats['ratio']:.2f}) — contract-count ratio on "
+    W(f"series_book_bias: {leg_stats['tag']} (put/call {fmt_ratio(leg_stats['ratio'])}) — contract-count ratio on "
       f"series_book_universe")
-    W(f"series_book_economic_bias: {leg_econ['tag']} (put/call {leg_econ['ratio']:.2f}) — theo >= $0.05 slice "
+    W(f"series_book_economic_bias: {leg_econ['tag']} (put/call {fmt_ratio(leg_econ['ratio'])}) — theo >= $0.05 slice "
       f"on series_book_universe")
     W(f"series_book_premium_ratio: {leg_pr_s} — premium-dollar ratio on series_book_universe")
     W(f"wide_book_universe: the {len(names)}-name relative-screen universe — the SAME legacy absolute method "
       f"applied to it (population-matched read for the series book)")
-    W(f"wide_book_bias: {wide_stats['tag']} (put/call {wide_stats['ratio']:.2f}) — contract-count ratio on "
+    W(f"wide_book_bias: {wide_stats['tag']} (put/call {fmt_ratio(wide_stats['ratio'])}) — contract-count ratio on "
       f"wide_book_universe")
-    W(f"wide_book_economic_bias: {wide_econ['tag']} (put/call {wide_econ['ratio']:.2f}) — theo >= $0.05 slice "
+    W(f"wide_book_economic_bias: {wide_econ['tag']} (put/call {fmt_ratio(wide_econ['ratio'])}) — theo >= $0.05 slice "
       f"on wide_book_universe")
     if pass_a_stats:
         W(f"pass_a_universe: the published watchlist (refs/watchlist.yaml) — {len(wl_tickers)} tickers "
           f"({', '.join(wl_tickers)}), scanned with the legacy absolute method")
-        W(f"pass_a_bias: {pass_a_stats['tag']} (put/call {pass_a_stats['ratio']:.2f}) — contract-count ratio "
+        W(f"pass_a_bias: {pass_a_stats['tag']} (put/call {fmt_ratio(pass_a_stats['ratio'])}) — contract-count ratio "
           f"on pass_a_universe")
     else:
         W(f"pass_a_universe: none — the published watchlist is "
@@ -854,9 +960,9 @@ def main():
     # put side both fell (-4.28% at T+5 against SPY, n=141), because the composite
     # ranks UNUSUAL FLOW, not direction. So the headline must carry the bias tag
     # and say what the book is, or a reader takes it as a long/short list.
-    W(f"**Bias: {wide_stats['tag']}** (put/call {wide_stats['ratio']:.2f} on the "
+    W(f"**Bias: {wide_stats['tag']}** (put/call {fmt_ratio(wide_stats['ratio'])} on the "
       f"{len(names)}-name relative-screen universe book; series book {leg_stats['tag']}, put/call "
-      f"{leg_stats['ratio']:.2f}). **This book ranks UNUSUAL FLOW, not direction.** "
+      f"{fmt_ratio(leg_stats['ratio'])}). **This book ranks UNUSUAL FLOW, not direction.** "
       f"The names are not a long list and not a short list — measured over the "
       f"November runs the call side and the put side both fell, so the direction has "
       f"to come from the bias tag above, not from the table.\n")
@@ -894,7 +1000,7 @@ def main():
       "Chain vol | Cash vol | Opt % of cash | Mkt cap |")
     W("|---|---|---|---|---|---|---|---|---|---|")
     for r in nr[:20]:
-        W(f"| {r['sym']} | {r['name'][:28]} | **{r['ratio']:.2f}x** | {pfmt(r['pct'])} | {r['base_val']:,.0f} | "
+        W(f"| {r['sym']} | {r['name'][:28]} | **{fmt_ratio(r['ratio'])}x** | {pfmt(r['pct'])} | {r['base_val']:,.0f} | "
           f"{r['avg']:,.0f} | {r['chain']:,.0f} | {sfmt(r['share'])} | {(r['optint'] or 0)*100:.2f}% | "
           f"{mfmt(r['mcap'])} |")
     W("")
@@ -902,7 +1008,7 @@ def main():
     W("| Ticker | Name | Own-history ratio | Day move | Baseline options vol | Own 10-session avg | Mkt cap |")
     W("|---|---|---|---|---|---|---|")
     for r in nr[-8:][::-1]:
-        W(f"| {r['sym']} | {r['name'][:28]} | {r['ratio']:.2f}x | {pfmt(r['pct'])} | {r['base_val']:,.0f} | "
+        W(f"| {r['sym']} | {r['name'][:28]} | {fmt_ratio(r['ratio'])}x | {pfmt(r['pct'])} | {r['base_val']:,.0f} | "
           f"{r['avg']:,.0f} | {mfmt(r['mcap'])} |")
     W("")
     W("## Name level — options contracts vs cash shares traded\n")
@@ -938,16 +1044,16 @@ def main():
       f"section describes THOSE {len(PASS_B)} names and nothing else — it is not the relative screen's "
       f"population. The legacy method, unchanged: per-underlying top-{LEGACY_TOPN} by volume, 4 earliest "
       f"listed expiries, V/OI ≥ {LEGACY_MIN_VOI}, volume ≥ {LEGACY_MIN_VOL}, DTE ≤ {LEGACY_MAX_DTE}. "
-      f"**Bias tag: {leg_stats['tag']}** (put/call {leg_stats['ratio']:.2f}), thresholds "
+      f"**Bias tag: {leg_stats['tag']}** (put/call {fmt_ratio(leg_stats['ratio'])}), thresholds "
       f"< {BIAS_CALL_BELOW} → CALL, > {BIAS_PUT_ABOVE} → PUT, else MIXED.\n")
     W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
     W("|---|---|---|---|---|---|---|")
     W(f"| All kept (series method) | {len(PASS_B)} Pass-B mega-caps | {leg_stats['rows']} | {leg_stats['c']:,} | {leg_stats['p']:,} | "
-      f"{leg_stats['ratio']:.2f} | **{leg_stats['tag']}** |")
+      f"{fmt_ratio(leg_stats['ratio'])} | **{leg_stats['tag']}** |")
     W(f"| Economic flow (theo >= $0.05) | {len(PASS_B)} Pass-B mega-caps | {leg_econ['rows']} | {leg_econ['c']:,} | {leg_econ['p']:,} | "
-      f"{leg_econ['ratio']:.2f} | **{leg_econ['tag']}** |")
+      f"{fmt_ratio(leg_econ['ratio'])} | **{leg_econ['tag']}** |")
     W(f"| Open-interest floor (OI >= 50) | {len(PASS_B)} Pass-B mega-caps | {leg_oif['rows']} | {leg_oif['c']:,} | {leg_oif['p']:,} | "
-      f"{leg_oif['ratio']:.2f} | **{leg_oif['tag']}** |")
+      f"{fmt_ratio(leg_oif['ratio'])} | **{leg_oif['tag']}** |")
     W("")
     itm_prem = sum(r["vol"] * r["theo"] for r in leg if (
         (r["side"] == "C" and r["strike"] < (names[r["sym"]].get("close") or 1e9))
@@ -985,13 +1091,13 @@ def main():
     W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
     W("|---|---|---|---|---|---|---|")
     W(f"| All kept (legacy method, wide universe) | {len(names)} names | {wide_stats['rows']} | "
-      f"{wide_stats['c']:,} | {wide_stats['p']:,} | {wide_stats['ratio']:.2f} | **{wide_stats['tag']}** |")
+      f"{wide_stats['c']:,} | {wide_stats['p']:,} | {fmt_ratio(wide_stats['ratio'])} | **{wide_stats['tag']}** |")
     W(f"| Economic flow (theo >= $0.05) | {len(names)} names | {wide_econ['rows']} | {wide_econ['c']:,} | "
-      f"{wide_econ['p']:,} | {wide_econ['ratio']:.2f} | **{wide_econ['tag']}** |")
+      f"{wide_econ['p']:,} | {fmt_ratio(wide_econ['ratio'])} | **{wide_econ['tag']}** |")
     W("")
     W(f"**Reading the two books together:** series book (the {len(PASS_B)} mega-caps) put/call "
-      f"{leg_stats['ratio']:.2f} → **{leg_stats['tag']}**; wide book (the {len(names)} most-traded names) "
-      f"put/call {wide_stats['ratio']:.2f} → **{wide_stats['tag']}**. A reader who sees only one of these "
+      f"{fmt_ratio(leg_stats['ratio'])} → **{leg_stats['tag']}**; wide book (the {len(names)} most-traded names) "
+      f"put/call {fmt_ratio(wide_stats['ratio'])} → **{wide_stats['tag']}**. A reader who sees only one of these "
       f"numbers is reading one population and will assume it is the market.\n")
 
     W("## Pass A — the published watchlist\n")
@@ -1005,11 +1111,11 @@ def main():
         W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
         W("|---|---|---|---|---|---|---|")
         W(f"| All kept (legacy method) | {len(wl_tickers)} watchlist names | {pass_a_stats['rows']} | "
-          f"{pass_a_stats['c']:,} | {pass_a_stats['p']:,} | {pass_a_stats['ratio']:.2f} | "
+          f"{pass_a_stats['c']:,} | {pass_a_stats['p']:,} | {fmt_ratio(pass_a_stats['ratio'])} | "
           f"**{pass_a_stats['tag']}** |")
         if pass_a_econ:
             W(f"| Economic flow (theo >= $0.05) | {len(wl_tickers)} watchlist names | {pass_a_econ['rows']} | "
-              f"{pass_a_econ['c']:,} | {pass_a_econ['p']:,} | {pass_a_econ['ratio']:.2f} | "
+              f"{pass_a_econ['c']:,} | {pass_a_econ['p']:,} | {fmt_ratio(pass_a_econ['ratio'])} | "
               f"**{pass_a_econ['tag']}** |")
         W("")
         W("**Pass A — top 10 strikes by V/OI:**\n")
@@ -1157,24 +1263,24 @@ def main():
                       "contracts_in_window": len(cont), "eligible": len(elig),
                       "multi_day": len(multi), "baseline_session": base_date,
                       "baseline_symbols": len(own),
-                      "series_bias": leg_stats["tag"], "series_ratio": round(leg_stats["ratio"], 2),
+                      "series_bias": leg_stats["tag"], "series_ratio": round_ratio(leg_stats["ratio"]),
                       "series_rows": leg_stats["rows"],
                       "series_universe": "the 8 Pass-B mega-caps (" + ", ".join(PASS_B) + ")",
                       "series_premium_ratio": (round(leg_stats["pr"], 2) if leg_stats["pr"] is not None else None),
-                      "series_econ_bias": leg_econ["tag"], "series_econ_ratio": round(leg_econ["ratio"], 2),
-                      "wide_bias": wide_stats["tag"], "wide_ratio": round(wide_stats["ratio"], 2),
+                      "series_econ_bias": leg_econ["tag"], "series_econ_ratio": round_ratio(leg_econ["ratio"]),
+                      "wide_bias": wide_stats["tag"], "wide_ratio": round_ratio(wide_stats["ratio"]),
                       "wide_rows": wide_stats["rows"],
                       "wide_universe": f"the {len(names)}-name relative-screen universe",
-                      "wide_econ_bias": wide_econ["tag"], "wide_econ_ratio": round(wide_econ["ratio"], 2),
+                      "wide_econ_bias": wide_econ["tag"], "wide_econ_ratio": round_ratio(wide_econ["ratio"]),
                       "pass_a_status": wl_status,
                       "pass_a_universe": (", ".join(wl_tickers) if wl_tickers else None),
                       "pass_a_bias": (pass_a_stats["tag"] if pass_a_stats else None),
-                      "pass_a_ratio": (round(pass_a_stats["ratio"], 2) if pass_a_stats else None),
+                      "pass_a_ratio": (round_ratio(pass_a_stats["ratio"]) if pass_a_stats else None),
                       "bias_tag_thresholds": f"<{BIAS_CALL_BELOW}=CALL, >{BIAS_PUT_ABOVE}=PUT, else MIXED",
                       "bias_tag_selfcheck": "passed",
                       "top_relative": [f"{c['sym']} {c['side']} {c['strike']:g} {c['expiry']}"
                                        for c in multi[:8]],
-                      "top_own_history": [f"{r['sym']} {r['ratio']:.2f}x" for r in nr[:8]],
+                      "top_own_history": [f"{r['sym']} {fmt_ratio(r['ratio'])}x" for r in nr[:8]],
                       "errors": errors}, indent=1))
     return 0
 

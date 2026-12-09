@@ -47,8 +47,8 @@ vault.
 ### 0. Resolve the run parameters (cheap, no MCP)
 
 - Today's date (US/Eastern). If Saturday/Sunday, jump straight to weekly refresh.
-- Account size from `$env:ACCOUNT_SIZE_USD` (fallback: `50000`). Used for peoplewish's
-  account-relative $vol floor.
+- Account size from `$env:ACCOUNT_SIZE_USD`. If it is unset, write `account_size: UNSET` and do not apply the account-relative dollar-volume floor. Do not substitute 50000.
+- **Data session stamp.** Every narrative screen file, after the title, includes `data session: YYYY-MM-DD` for the session the metrics describe. If that is not the filename date, say so. Morning screens, which fire before 14:00 ET, also include `breadth: prior close` and must not imply they read today's 14:00 breadth snapshot. The 18:30 summary prints `data session:` and `breadth:` from `screen.py`.
 - **Check the cache first.** `python scripts/screen.py cache <cron_date>` prints whether
   this date's sweep already produced a complete output set. If it is complete and the
   resolved data date has not moved, stop — do not re-spend the ~20 MCP calls. A cache is

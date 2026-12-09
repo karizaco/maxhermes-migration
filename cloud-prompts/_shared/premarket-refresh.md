@@ -7,6 +7,8 @@ minutes before the open. This procedure publishes a REFRESH, not a second brief.
 **It does not re-research anything.** No news searches, no clustering, no rewriting. It re-pulls
 the same screen and reports what moved.
 
+**A level that moved since 08:30 must say so.** If a high, low, last, or trigger in this file differs from the morning brief, the same sentence must contain `was <old>` and the new value. If the morning brief is absent, write `morning brief absent` once and do not invent the old level.
+
 ---
 
 ## STEP 0 — THE WINDOW CHECK (run FIRST, before anything else)

@@ -39,6 +39,8 @@ carries a browser `Referer: https://www.cboe.com/` and `Origin: https://www.cboe
 engine sent only a User-Agent, so **every one of the 62 chains failed to parse** and the run
 published a 0-underlying artifact with an `Infinity` put/call ratio.
 
+**A dead chain is FAILED, not an empty market.** If the probe is 403, 429, or zero parsed underlyings after a non-200, do not publish a put/call ratio. Write `status: FAILED` and `put/call: unavailable`. Infinity, zero underlyings, and a zero-row answer from a blocked probe are not "no unusual flow". If `relvol_screen.py` exits non-zero, or the file it wrote contains `status: FAILED`, keep that file. Do not replace it with a normal brief and do not compute a put/call ratio by hand.
+
 Two separate defects, both fixed in `relvol_screen.py` (`CBOE_API_HOST_V1`):
 
 1. **Host + headers.** The chain URL is now the API host, sent with the Referer/Origin pair;
