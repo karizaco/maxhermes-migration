@@ -207,18 +207,37 @@ def _fetch(url, ua, timeout=22):
         return r.read().decode("utf-8", "replace")
 
 
+def _real_url(link):
+    """Bing wraps the publisher URL in an apiclick redirect, but carries the real target in
+    a `url=` query parameter - so the resolvable publisher link costs nothing to recover.
+    Google News RSS does NOT: its link is an opaque redirect to a 600 KB interstitial."""
+    if not link:
+        return None
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+        for key in ("url", "u"):
+            if q.get(key):
+                return q[key][0]
+    except Exception:
+        pass
+    return link if "bing.com/news/apiclick" not in link else None
+
+
 def _parse_rss(body):
     out = []
     for it in re.findall(r"<item>(.*?)</item>", body, re.S):
         def g(tag):
             m = re.search(r"<" + tag + r"[^>]*>(.*?)</" + tag + r">", it, re.S)
             return m.group(1) if m else ""
+        link = _strip(g("link"))
         out.append({
             "title": _strip(g("title")),
             "description": _strip(g("description"))[:400],
             "published": _strip(g("pubDate")),
-            "publisher": _strip(g("source"))[:40],
-            "link": _strip(g("link")),
+            # Bing uses the namespaced <News:Source>; Google uses <source>.
+            "publisher": (_strip(g("News:Source")) or _strip(g("source")))[:40],
+            "link": link,
+            "url": _real_url(link),
         })
     return out
 
