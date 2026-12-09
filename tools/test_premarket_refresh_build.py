@@ -471,6 +471,72 @@ def main():
     else:
         check(False, "the gap-direction build wrote a file")
 
+    # ---------- 11. the changed-since count is computed on the PUBLISHED gap ----------
+    # Measured 2026-12-09: the builder compared the RAW scanner float against the 0.2pp
+    # threshold while the artifact PUBLISHES the 2dp change, so the declared count could not be
+    # reproduced from the file's own numbers - and the contract checker, which recomputes from
+    # the published CSV, disagreed. Two names sat exactly on the boundary (raw deltas 0.2008pp
+    # and 0.2048pp against PUBLISHED deltas of exactly 0.20pp): the file declared 200 changed
+    # names, the checker recomputed 198, that is outside its +/-1 tolerance, and the push was
+    # blocked. The count must be computed on the value the artifact publishes.
+    tmp8 = tempfile.mkdtemp(prefix="refresh_build_boundary_")
+    merged8, mmd8, mcsv8, slots8 = build_fixture(tmp8)
+    # Each pair: the RAW gap delta is just over 0.2pp, the PUBLISHED (2dp) delta is exactly
+    # 0.20pp. The raw values are chosen so the float arithmetic is DETERMINISTIC.
+    BOUND = {"G02": (29.90207838034956, "29.70"), "G03": (24.141570985108014, "23.94")}
+    # and one name that GENUINELY moved (published delta 0.40pp), so the count is not
+    # trivially zero and the assertion below proves the RIGHT number, not just a small one
+    MOVER = {"G04": "7.29"}
+    mj8 = json.load(open(merged8))
+    for row in mj8["rows"]:
+        if row["ticker"] in BOUND:
+            g = BOUND[row["ticker"]][0]
+            row["close"] = 100.0
+            row["premarket_close"] = 100.0 * (1 + g / 100.0)
+            row["premarket_change"] = g
+            row["premarket_high"] = row["premarket_close"] * 1.01
+            row["premarket_low"] = 100.0 * 0.99
+    json.dump(mj8, open(merged8, "w"))
+    with open(mcsv8, newline="") as fh:
+        rd8 = list(csv.DictReader(fh))
+        fields8 = list(rd8[0].keys())
+    for r8 in rd8:
+        if r8["ticker"] in BOUND:
+            r8["gap_pct"] = BOUND[r8["ticker"]][1]
+            r8["prior_close"] = "100.0000"
+        elif r8["ticker"] in MOVER:
+            r8["gap_pct"] = MOVER[r8["ticker"]]
+    with open(mcsv8, "w", newline="") as fh:
+        w8 = csv.DictWriter(fh, fieldnames=fields8)
+        w8.writeheader()
+        w8.writerows(rd8)
+    out8 = os.path.join(tmp, "out_boundary")
+    p8 = run_builder(merged8, mmd8, mcsv8, slots8, out8)
+    md8 = os.path.join(out8, "2026-11-12-pre-market-refresh.md")
+    csv8 = os.path.join(out8, "2026-11-12-pre-market-refresh.csv")
+    if os.path.exists(md8) and os.path.exists(csv8):
+        c8 = subprocess.run([sys.executable, CHECKER, "--md", md8, "--csv", csv8,
+                             "--morning-csv", mcsv8], capture_output=True, text=True)
+        fails8 = [l for l in (c8.stdout + c8.stderr).split("\n") if l.startswith("FAIL")]
+        check(c8.returncode == 0 and not fails8,
+              "a boundary case passes the checker", "; ".join(fails8)[:220])
+        rows8 = list(csv.DictReader(open(csv8)))
+        live8 = {r8["ticker"]: float(r8["premarket_change_pct"]) for r8 in rows8}
+        mom8 = {r8["ticker"]: float(r8["gap_pct"]) for r8 in rd8 if r8.get("gap_pct")}
+        recomputed8 = len([t for t in live8 if t in mom8 and abs(live8[t] - mom8[t]) > 0.2])
+        declared8 = None
+        for line in open(md8, encoding="utf-8").read().split("\n"):
+            if line.startswith("changes_since_morning:"):
+                declared8 = int(line.split(":", 1)[1].strip())
+        check(declared8 == recomputed8,
+              "the declared count matches the PUBLISHED values",
+              "declared %r, recomputed %r" % (declared8, recomputed8))
+        check(recomputed8 == 1,
+              "only the genuine mover counts, not the two boundary names",
+              "recomputed %r" % recomputed8)
+    else:
+        check(False, "the boundary-case build wrote a file", (p8.stderr or "").strip()[-200:])
+
     shutil.rmtree(tmp, ignore_errors=True)
     shutil.rmtree(tmp2, ignore_errors=True)
     shutil.rmtree(tmp3, ignore_errors=True)

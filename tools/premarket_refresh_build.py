@@ -102,6 +102,9 @@ import sys
 # untouched and no name is dropped, de-ranked or excluded for a high ratio. It
 # SUPERSEDES premarket-refresh-build-v7, which is still named here so the version
 # history stays readable.
+# SUPERSEDES premarket-refresh-build-v8, which is still named here so the version
+# history stays readable. v9 computes the changed-since count on the PUBLISHED gap.
+PREMARKET_REFRESH_BUILD_V9 = "premarket-refresh-build-v9"
 PREMARKET_REFRESH_BUILD_V8 = "premarket-refresh-build-v8"
 PREMARKET_REFRESH_BUILD_V7 = "premarket-refresh-build-v7"
 PREMARKET_REFRESH_BUILD_V6 = "premarket-refresh-build-v6"
@@ -148,6 +151,21 @@ def num(v):
         return float(str(v).replace("$", "").replace(",", "").replace("%", "").strip())
     except (TypeError, ValueError):
         return None
+
+
+def pub_gap(g):
+    """The gap as this artifact PUBLISHES it - 2 dp, like the CSV's `premarket_change_pct`.
+
+    The changed-since count and the verdict's widened/narrowed counters compared the RAW
+    scanner float against the 0.2pp threshold while the artifact published the 2 dp value, so
+    the declared count could not be reproduced from the file's OWN numbers - and the contract
+    checker, which recomputes from the published CSV, disagreed. Measured 2026-12-09: two
+    names (MOD, BHVN) sat exactly on the boundary - raw deltas 0.2008pp and 0.2048pp against
+    PUBLISHED deltas of exactly 0.20pp - so the file declared 200 changed names and the
+    checker recomputed 198, outside its +/-1 tolerance, and the push was blocked.
+    Compare on the PUBLISHED value.
+    """
+    return float("%.2f" % g)
 
 
 def fmt(v, dp=2):
@@ -621,8 +639,9 @@ def build(args):
         mg = num(m.get("gap_pct"))
         if mg is None:
             continue
-        if abs(g - mg) > MOVE_EPS:
-            moved.append((abs(g - mg), g - mg, t, mg, g))
+        gp = pub_gap(g)
+        if abs(gp - mg) > MOVE_EPS:
+            moved.append((abs(gp - mg), gp - mg, t, mg, gp))
     moved.sort(key=lambda x: (-x[0], x[2]))
     changes_since = len(moved)
 
@@ -648,8 +667,9 @@ def build(args):
         mg = num(m.get("gap_pct"))
         if g is None:
             setup_moves.append((0.0, None, t, mg, None))
-        elif mg is not None and abs(g - mg) > MOVE_EPS:
-            setup_moves.append((abs(g - mg), g - mg, t, mg, g))
+        elif mg is not None and abs(pub_gap(g) - mg) > MOVE_EPS:
+            gp = pub_gap(g)
+            setup_moves.append((abs(gp - mg), gp - mg, t, mg, gp))
     # a name that LEFT the band is worth showing, but it is not "a move" — it sorts last.
     setup_moves.sort(key=lambda x: (0 if x[1] is not None else 1,
                                     -(x[0] if x[1] is not None else 0.0), x[2]))
@@ -674,7 +694,7 @@ def build(args):
         mg = num(m.get("gap_pct"))
         if mg is None:
             continue
-        d = num(r["premarket_change"]) - mg
+        d = pub_gap(num(r["premarket_change"])) - mg
         if abs(d) <= MOVE_EPS:
             continue
         if d < 0:
@@ -689,7 +709,7 @@ def build(args):
         mg = num(m.get("gap_pct"))
         if mg is None:
             continue
-        d = num(r["premarket_change"]) - mg
+        d = pub_gap(num(r["premarket_change"])) - mg
         if abs(d) <= MOVE_EPS:
             continue
         if d > 0:
