@@ -1416,7 +1416,9 @@ section has nothing in it, say so in one line — do not delete the heading.
   2. **Index levels** — `Region | Index | Close | Change | Session date | Source`, one row per
      region. The session date is the trading day the close belongs to, not the run's date. Where
      an official close and a third-party quote disagree, the official close is published and the
-     delta appears in the cell (venue-official price rule).
+     delta appears in the cell (venue-official price rule). **The `Change` cell is the
+     PERCENTAGE change only (`+0.65%`, `-0.51%`) — never an absolute point change — and the table is
+     sorted by percentage change, highest first.**
   3. **Regional breadth** — `Region | Rows | Median | Up / down / flat | Min | Max`, computed
      from the written rows. An index move and the typical name regularly disagree; publish both.
 - **`## Top movers`** — **one table per region**, one row per name, largest absolute move first
@@ -1445,6 +1447,25 @@ section has nothing in it, say so in one line — do not delete the heading.
 section of its own — it goes under `## Method, source health & caveats` as a short paragraph. It
 explains the tape better than any index level and it costs nothing, because it uses the same
 rows.
+
+### The chat reply's index-levels table
+
+The chat reply leads with the same 16 index levels, in the chat's own shape:
+
+```
+| region | change | index | close |
+|---|---|---|---|
+| tw | +0.23% | TAIEX | 38,976.81 |
+```
+
+- **The `change` column is the PERCENTAGE change only** (`+0.23%`, `-0.51%`) — never an
+  absolute point change.
+- **The column order is `region | change | index | close`** — the move first, so the eye lands on it
+  before the level.
+- **The table is sorted by percentage change, highest first.**
+- The chat table carries the same 16 rows as the summary's index levels table; the two differ
+  only in that the chat table drops the session date and the source cell, which stay in the
+  artifact.
 
 ### The assertions — run them, do not eyeball them
 
