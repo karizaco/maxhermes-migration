@@ -62,6 +62,10 @@ def resolve(server):
     """Map a server/pack name to an endpoint URL."""
     if server in SERVERS:
         return SERVERS[server]
+    # A full URL is a SELF-HOSTED MCP server (e.g. the fleet-news container on Railway).
+    # No registration on agent.minimax.io is needed: this script speaks the JSON-RPC itself.
+    if server.startswith("http://") or server.startswith("https://"):
+        return server
     if server and all(c.isalnum() or c in "-_" for c in server):
         return GATEWAY_TEMPLATE.format(pack=server)
     return None
