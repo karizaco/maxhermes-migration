@@ -284,6 +284,7 @@ before this run; otherwise it is `not_due` and is not a gap.
 | 06-pattern-study-backlog | `0 15 * * 6` | `daily-screens/{date}/weekly-ipo.md` | Sat |
 | 17-us-stocks-in-play | `50 15 * * 1-5` | `us-stocks-in-play/{date}.md` | Mon-Fri |
 | 04-reversal-bullish-3:55 | `40 15 * * 1-5` | `daily-screens/{date}/reversal-bullish-3_55.md` (also historical `…3:55.md`) | Mon-Fri |
+| 04b-reversal-bullish-settled | `25 16 * * 1-5` | `daily-screens/{date}/reversal-bullish-settled.md` | Mon-Fri |
 | 20-eod-watchlist-csv | `0 16 * * 1-5` | `us-eod/{date}.csv` | Mon-Fri |
 | 05-eod-international-daily | `30 16 * * 1-5` | `international-eod/{date}` | Mon-Fri |
 | 16-unusual-options-flow | `35 16 * * 1-5` | `options-flow/{date}.md` | Mon-Fri |
