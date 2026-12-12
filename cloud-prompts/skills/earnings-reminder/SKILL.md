@@ -65,12 +65,65 @@ publishable draft already on disk at 07:17 ET.
 - **One universe pull, not three.** The TradingView sweep is one POST with `range: [0, 30000]`
   sorted by `market_cap desc`. On 2026-11-12 three successive pulls (`tv_universe`, `tv_bycap`,
   `tv_full`) burned ten minutes and the first two were throwaway.
+  **State the number of scanner calls in `## Source health`.** The rule above is unaudited, and
+  an unaudited rule drifts: measured 2026-12-11, the fire issued roughly 22 scanner POSTs against
+  a rule that says one. Publishing the count is what makes the next drift visible.
 - **Write every measurement to disk as you take it** — one JSON file per candidate under
   `.cache/rows/<KEY>.json` (KEY = a slug, e.g. `MRK.DE`), written temp-file-then-rename so a
   concurrent writer can never corrupt it. Fields: `key, ticker, report_time_et, actual, consensus,
   source_url, source_type, cap_usd, notes`. The artifact's numbers come from that ledger, not from
   the conversation: on 2026-11-12 a context compaction cost roughly an hour of re-verification
   because six confirmed issuer results existed only in prose.
+
+### The empty roster is a RESULT, not a failure to disprove (added 2026-12-12)
+
+Measured across 32 fires: the burn is driven by thinking volume (r = 0.959), not by roster size
+(r = 0.156 against artifact rows, 0.087 against published names). A 74-name day cost 290k tokens;
+a 2-name day cost 2.02M. **Thin days were 49% of the total burn on 47% of the runs.** The cause is
+an unbounded search for certainty about an absence.
+
+- **Empty-roster fast path.** If **two** independent calendar sources agree that the US roster is
+  empty — no S&P 500 constituent and no US-listed name at or above the $50B floor — that IS the
+  finding. Write the empty-roster artifact immediately, name both sources in `## Source health`,
+  and stop. Do NOT seek a third, fourth or fifth confirmation. Do NOT re-pull the universe to
+  double-check. Do NOT sweep adjacent days to validate the emptiness. The checker already accepts
+  an empty roster: it emits `the US roster is empty - there is no row to score` rather than
+  failing, so an empty artifact is publishable as-is.
+  Measured 2026-12-11: the fire re-confirmed the same emptiness across **4 → 5 → 6** sources,
+  31 of 86 turns were re-confirmation, and it ended on a platform error having written **no
+  artifact at all** after 1.09M tokens.
+  Five thin days already shipped correctly at 146k-180k (2026-11-17, 11-23, 11-25, 12-01, 12-02).
+  That is the target, and it is reachable.
+- **Confirmation budget — two hard bounds.** Per name: at most 2 issuer confirmations (already
+  stated above). **Per run: at most 4 calendar-source fetches in total.** A fifth is allowed only
+  to resolve a *named conflict* — source A says the name reports, source B says it does not — and
+  that conflict must be written into `## Source health` as the reason. "I want to be more
+  certain" is not a reason to fetch another source; when the sources agree, the roster is settled.
+  The source list in the prompt is a **priority ladder** ("in priority order") — use the first
+  that works — not a checklist to work through.
+- **Token budget: ~400k non-cached tokens.** If the run reaches 400k, publish what you have and
+  stop investigating. The 06:45 / 07:15 cutoffs above bound *when*; this bounds *how much*.
+  Measured 2026-12-11: the fire finished at **06:44 ET — inside both time cutoffs** — having spent
+  1.09M tokens in 44 minutes. The time budget does not catch a fast-burning run; this does.
+- **Cache the slow-moving inputs, never the dates.** Announced earnings dates change — that is the
+  whole point of the issuer-confirmation rule — so a cached report date is a wrong report date.
+  Cache only what churns slowly, with a TTL and a staleness guard, and note any refetch in
+  `## Source health`:
+
+  | Input | Churn | Cache | TTL |
+  |---|---|---|---|
+  | S&P 500 constituent list (Wikipedia wikitext, 503 symbols) | quarterly | **yes** | 7 days |
+  | TradingView US universe pull (~5,542 names) | daily, low | **yes** | 24 hours |
+  | Earnings calendar / report dates | daily, high | **never** | — |
+  | Per-name consensus, caps, reaction stats | daily | **never** | — |
+
+  Stamp the cache file with its fetch date and refuse a copy older than its TTL. The session is
+  fresh every fire, so without this every fire re-parses 503 symbols from scratch.
+- **Publish a token receipt.** Add one line to the reply's `### Method & caveats`:
+  `tokens: ~<n>k non-cached, <m> turns, <k> scanner calls, <s> calendar sources`.
+  This is how the next drift becomes visible without a separate audit. Measured 2026-12-11 the
+  reply carried no such number, and the 1.09M burn was invisible until it had already taken the
+  08:30 fleet down with it.
 
 ## Output
 
@@ -124,6 +177,14 @@ publishable draft already on disk at 07:17 ET.
    be present. Do NOT parse the rendered HTML table — it yields a handful of symbols and
    silently corrupts the roster. Do NOT use the `datasets/s-and-p-500-companies` CSV as the
    authority: it is stale (still lists MMM, which left the index in 2024).
+   **Read `.cache/sp500.txt` first and reuse it if its stamp is under 7 days old** (see the cache
+   table in the run budget). Index membership turns over quarterly, so a week-old list is current
+   for this purpose; re-run the control check on the cached symbols anyway, and if a control is
+   missing the cache is corrupt — refetch. The session is fresh every fire, so without this the
+   503-symbol parse is paid from scratch on every single run.
+   **This supersedes the prompt's "reuse it within the run" wording** — the TTL rule here is the
+   current one. If the two ever disagree, this section wins, because it is the one that carries
+   the measured basis.
 5. **Confirm every report date against a company source before including a name.** Aggregator
    calendars carry wrong dates. Verified examples: OMC (Oct 21→22), NEM (Oct 21→22), ITW (Oct 23→27),
    NXPI (Oct 23→27), HCA (Oct 23→27), CHGCY (Oct 23→27), NWG (Oct 23→30), INTC (Oct 22→29),
