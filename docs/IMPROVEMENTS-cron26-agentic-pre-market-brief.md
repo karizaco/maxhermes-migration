@@ -654,3 +654,55 @@ their own settled sessions) measured two things that change what this routine sh
 tail section, so **C7 fails and the fire refuses to push** — verified against the 2026-11-10
 artifact, which fails C6 and C7 and passes C0–C5 unchanged. The reverse combination (a fresh
 skill spec with a stale checker) can only weaken the gate, never ship a wrong artifact.
+
+---
+
+## 2026-12-11 fire - a renderer chain that truncated its own artifact
+
+**The defect.** The brief is assembled from a chain of build/render scripts that
+`exec` each other (`build_brief26_XXXX.py` -> `render_brief26_XXXX.py` -> `...b.py`
+-> `...c.py` -> `...d.py`). Each render script writes its slice with
+`open(MD, "a")` - APPEND - except the first one, which writes the front matter and
+the Bottom line with `open(MD, "w")`, because it creates the file.
+
+**But every render script re-execs the first one.** So running the `...c.py` step
+re-runs the `...b.py` step, which re-runs the `...py` step, which **truncates the
+artifact with `open(MD, "w")` and writes only the front matter**. Every section
+appended before that point is silently gone. Measured on the 2026-12-11 fire: the
+artifact had its front matter, the Bottom line, the Yesterday table, the TL;DR and
+the five clusters replaced by sections 3-11 only, and the file had lost even its own
+front matter by the time the last render step ran.
+
+**Why it nearly shipped.** Both gates caught it - `check_brief_consistency.py` said
+`missing section: ## 1. TL;DR` and `missing section: ## 2. Theme clusters`, and
+`check_premarket_brief.py` failed C0/C1/C2/C5/C6/C7 - so nothing broken was
+published. But a reader of the run log would have seen "part 1 written / TL;DR
+appended / clusters appended" and assumed the artifact was whole. The gate is the
+backstop; the chain is the bug.
+
+**The fix (applied to the run-time scripts, not to any prompt).** The render scripts
+now export their slice as `PART1`..`PART4` and write ONLY when the caller has not
+set `NO_WRITE`; each script sets `NO_WRITE` on the namespace it passes down the
+chain. A single master script execs the four slices with `NO_WRITE` set and writes
+the artifact ONCE:
+
+```bash
+D1 = {}; D1["NO_WRITE"] = True
+exec(compile(open(".../render_brief26_1211.py").read(), "r26a", "exec"), D1)
+# ... D2, D3, D4 ...
+open(MD, "w").write(D1["PART1"] + D2["PART2"] + D3["PART3"] + D4["PART4"])
+```
+
+**The general rule for any renderer chain.** A script that is `exec`-ed by another
+script must not WRITE to a shared artifact unless the caller says so, and a shared
+artifact must be written exactly once, by the outermost caller. A chain that writes
+in place is a chain that can truncate.
+
+**Second finding, same fire: the screen's stale close.** The close-reconciliation
+sweep flagged exactly one row of 788 - `RBCAA` (Republic Bancorp), whose scanner
+`close` of 79.50 is stale by one session (the -6.47% the scanner carries is the 9
+December move) while the bridge puts the 10 December close at 84.97. It also fails
+Gate A on a 421-share pre-market book, so it was excluded from the tables and the
+companion CSV and named in Source health. A stale close that also fails the
+liquidity gate is the cheap case; the expensive case is a stale close on a name that
+would have topped a table.
