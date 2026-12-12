@@ -28,6 +28,7 @@ ARTIFACTS = {
  "01-weekly-mcp-health-check": ("mcp-health/YYYY-Wnn.md", "mcp-health", ".md"),
  "02-asia-pre-market-reactions": ("asia-pre-market/{date}.md", "asia-pre-market", ".md"),
  "04-reversal-bullish-3:55": ("daily-screens/{date}/reversal-bullish-3_55.md", "daily-screens", ("reversal-bullish-3_55.md", "reversal-bullish-3:55.md")),
+ "04b-reversal-bullish-settled": ("daily-screens/{date}/reversal-bullish-settled.md", "daily-screens", "reversal-bullish-settled.md"),
  "05-eod-international-daily": ("international-eod/{date}/", "international-eod", ".csv"),
  "06-stock-screener-pattern-study-backlog": ("daily-screens/{date}/weekly-ipo.md", "daily-screens", "weekly-ipo.md"),
  "07-stock-screener-focus-rvol-09:45": ("daily-screens/{date}/focus-rvol-snapshot.md", "daily-screens", "focus-rvol-snapshot.md"),

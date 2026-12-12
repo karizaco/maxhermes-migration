@@ -1271,6 +1271,8 @@ price already assumes.
 
 Only run on weekdays between 15:30 and 16:00 ET. Output: `daily-screens/<cron_date>/reversal-bullish-3_55.{md,csv}` with the candidates that pass **all** of Pradeep Bonde's published criteria.
 
+**TWO SLOTS SINCE 2026-12-11 (cron #04 at 15:40 ET + cron #04b at 16:25 ET).** The 15:40 fire publishes the **LIVE, provisional** read to `reversal-bullish-3_55.{md,csv}` (entry = today's 16:00 close, so it is actionable before the bell). The 16:25 fire publishes the **SETTLED** read to `reversal-bullish-settled.{md,csv}` (entry = the NEXT session's open). Two slots, two files, never the same file: the settled read is what catches the names whose reversal bar only turns green into the bell (measured 2026-12-10: CAG turned green at 15:45, GIS only at the close), and the live read is what the trader can actually act on. **The engine's method bullets hardcode a 15:55 read clock** - the live slot must correct them to its own read clock (a false method bullet is worse than a stale one), and the settled slot must replace the "Bonde buys at 15:55-15:58" bullet with its next-session entry.
+
 **Pradeep Bonde / Stockbee criteria** — the gate values are Bonde's **published** ones, from
 `stockbee.blogspot.com` (2019-11-26, "Reversal Bullish Scan I use":
 `l=minl5 and (o-l)>(c-o) and (c-l)/(h-l)>=.6 and v>=290000 and c>=5 and minv3.1>=100000`)

@@ -41,7 +41,8 @@ nothing — no agent invocation is spent discovering it is a weekend.
 | 13 | macro-calendar-midweek | `0 14 * * 3` | Wed | 10636 | `macro-calendar/{date}-midweek.md` |
 | 06 | stock-screener-pattern-study-backlog | `0 15 * * 6` | Sat | 10635 | `daily-screens/{date}/weekly-ipo.md` |
 | 14 | macro-calendar-week-ahead | `0 15 * * 0` | Sun | 10636 | `macro-calendar/{date}-week-ahead.md` |
-| 04 | reversal-bullish-3:55 | `55 15 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-3_55.md` |
+| 04 | reversal-bullish-3:55 | `40 15 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-3_55.md` |
+| 04b | reversal-bullish-settled | `25 16 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-settled.md` |
 | 20 | eod-watchlist-csv-snapshot | `0 16 * * 1-5` | Mon-Fri | 10638 | `us-eod/{date}.csv` |
 | 05 | eod-international-daily | `30 16 * * 1-5` | Mon-Fri | 10638 | `international-eod/{date}/` |
 | 16 | unusual-options-flow-daily | `35 16 * * 1-5` | Mon-Fri | 13832 | `options-flow/{date}.md` |

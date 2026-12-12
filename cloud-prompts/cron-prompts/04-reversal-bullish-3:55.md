@@ -22,7 +22,15 @@ to, so the conversation list stays scannable.
 
 ## SCHEDULE
 - Original local schedule: 15:55 ET weekdays
-- Deployed schedule: `55 15 * * 1-5` America/New_York — 15:55 ET, Mon-Fri.
+- Deployed schedule: `40 15 * * 1-5` America/New_York — **15:40 ET**, Mon-Fri.
+- **CHANGED 2026-12-11: the fire moved from 15:55 to 15:40 ET.** Measured over 23 delivered
+  sessions (2026-11-09 -> 2026-12-10), the 15:55 fire published the actionable read at
+  15:57-16:03 ET - at or AFTER Bonde's 15:58-16:00 ET entry window - and on 13 of those 23
+  sessions the ONLY artifact landed at 16:22-16:51 ET, after the close. The same fire at
+  15:40 ET lands ~15:42-15:50 ET, inside the window where it can still be acted on.
+- The artifact FILENAME stays `reversal-bullish-3_55.*` (series continuity: one file per
+  session, the path the archive and the delivery auditor expect). The `3_55` in the name is
+  the ORIGINAL slot of record; the fire clock is 15:40 ET and the artifact SAYS SO.
 - The day-of-week field is set in the SCHEDULER, so this routine does not fire at all on
   weekends: no agent invocation is spent discovering it is a weekend, and no weekend SKIPPED
   file is written. The WINDOW CHECK below keeps the one guard a cron expression cannot
@@ -31,9 +39,12 @@ to, so the conversation list stays scannable.
 
 ## SIGNAL DAY - THIS ROUTINE SCANS **TODAY'S LIVE SESSION**
 
-**The signal bar is TODAY's live candle, not yesterday's settled bar.** At 15:55 ET the session
-is ~99% complete, so today's OHLC is readable NOW, and Bonde's entry is today's close (he enters
-3.58-4PM, or MOC).
+**The signal bar is TODAY's live candle, not yesterday's settled bar.** At 15:40 ET the session
+is ~87% complete, so today's OHLC is readable NOW, and Bonde's entry is today's close (he enters
+3.58-4PM, or MOC). **This read is PROVISIONAL**: the 16:00 print can still move the close, the
+DCR and the stop, so the artifact must say it was read at 15:40 ET and that the gates can still
+change before the close. Measured 2026-12-10: CAG's bar only turned green at 15:45 ET and GIS's
+only at the close, so a 15:40 read is a WORKING list for the close, not a settled one.
 
 **Never report yesterday's settled candle as today's signal.** shibui is end-of-day, so at 15:55 ET
 "the latest settled date in shibui" is YESTERDAY. A scan built on it measures the previous
@@ -81,6 +92,38 @@ the candidate count, `history_source` is shibui or nasdaq. Exit code 3 means "no
 
 Then reduce to 1-3 ideas the way Bonde does - "the reversal bar has to jump off the chart", "no
 catalyst, no trade" - and give every candidate in the reply a named catalyst.
+
+## PUBLISH POLICY - THIS FIRE OWNS THE LIVE FILE ONLY (changed 2026-12-11)
+
+This routine now has TWO slots writing TWO DIFFERENT FILES:
+
+| slot | fire | reads | file | entry |
+|---|---|---|---|---|
+| **#04 (this one)** | **15:40 ET** | today's LIVE bar, ~87% formed | `reversal-bullish-3_55.{md,csv}` | today's 16:00 close - ACTABLE before the bell |
+| **#04b** | **16:25 ET** | the SETTLED 16:00 close | `reversal-bullish-settled.{md,csv}` | the next session's open - post-close |
+
+**RULES FOR THIS FIRE:**
+
+1. **Publish the LIVE read FIRST and ALWAYS.** Do not wait for the 16:00 close. On 13 of 23
+   sessions the old 15:55 fire waited, and the reader got nothing until 16:22-16:51 ET - after
+   the entry window had closed. The whole point of this slot is that the list is in the reader's
+   hands BEFORE the close.
+2. **Never overwrite this file with a later read.** Once `reversal-bullish-3_55.md` is pushed it
+   is final for the session. The settled read belongs to cron #04b and to
+   `reversal-bullish-settled.md`. Do NOT write `reversal-bullish-settled.*` in this directory.
+3. **Say the read clock, and say the read is provisional.** The engine's method bullets are
+   generated with a hardcoded "15:55" read clock. After the engine writes the artifact, FIX every
+   read-clock statement in it to **15:40 ET** - at minimum: "The candle is read at ~15:55 ET",
+   "five minutes before the close", "as of ~15:55 ET", "A 15:55 read UNDERSTATES volume" and
+   "so it reads slightly low at 15:55 ET". Replace the clock AND the "five minutes before the
+   close" phrase (it is now TWENTY minutes before the close). A false method bullet is worse than
+   a stale one.
+4. **The entry is today's close and it is still actionable.** Bonde buys into the close; the stop
+   goes in the NEXT morning. Publish the entry as the 16:00 close and say that a name whose
+   gates change between 15:40 and the close must be re-checked at 15:58 before the order.
+5. **Do not publish a settled read from this slot.** If the engine reports `candle_settled:
+   true` (it should not at 15:40 ET), label it - but the default expectation for this slot is a
+   provisional live read.
 
 ## WINDOW CHECK (RUN FIRST, BEFORE FETCHING THE SKILL)
 
@@ -292,6 +335,9 @@ A replay is normal, not an error.
 
 If the skill produces multiple outputs (e.g. .md + .csv, or per-region files), write all of them in the same `/workspace/daily-screens/{date}/` subdirectory, with `{date}` as part of each filename.
 
+**Do NOT write `reversal-bullish-settled.*` in this directory** - cron #04b owns that file, and
+two producers writing one filename means the later fire silently overwrites the earlier one.
+
 ## GIT PUSH (OPTIONAL)
 
 ```bash
@@ -330,6 +376,7 @@ exists, and why the push script must never be run with `git push … | head -3`.
 5. **The signal is TODAY's live session.** Never report yesterday's settled candle as today's signal. If the tool prints `mode: NO_SESSION`, there was no US session - write the no-session artifact, push it, and say so; do NOT substitute the previous session's scan.
 6. **If `mode: DEGRADED`, the artifact is not tradeable.** Say so plainly in the reply. Do not promote names from a degraded run.
 7. **Run `tools/reversal_bullish.py`.** Do not re-implement the gates by hand - the day-alignment assertion is what keeps the signal on the right day.
+8. **This fire publishes the LIVE, PROVISIONAL read and stops there.** Publish it by ~15:50 ET, state the read clock (15:40 ET), fix the engine's hardcoded "15:55" wording, and never overwrite the file afterwards. The settled read is cron #04b's job at 16:25 ET.
 
 ================================================================
 END OF CRON PROMPT

@@ -247,3 +247,23 @@ re-running produced the identical candidate set with `history_source=shibui`, an
 published on the shibui history. **A helper that is only CALLED is not on disk**: the cron #04
 skill's DATA PATH uses the bridge for settled history, so the bridge belongs in the skill's own
 fetch block (or in the fleet-wide list), not only in the prose.
+
+
+---
+
+## 2026-12-11 - the 15:55 fire was too late to trade: split into a 15:40 LIVE slot and a 16:25 SETTLED slot
+
+**The measurement (git commit history of `daily-screens/<date>/reversal-bullish-3_55.{md,csv}`, 23 delivered sessions 2026-11-09 -> 2026-12-10).** The final artifact landed **after 16:00 ET on 13 of 23 sessions (57%)** - median final delivery **16:05 ET**, mean latency 18.4 min, worst 56.8 min. The live path (10 sessions) delivered 15:57-16:03, i.e. **at or past Bonde's 15:58-16:00 ET entry window**; on the other 13 the routine waited for the settled bar and published at 16:22-16:51, with **no pre-close artifact at all**. A signal the reader cannot act on before the close is not a signal.
+
+**Why the bar cannot simply be read earlier and be right.** The last minutes move the gates in BOTH directions. Measured on the 2026-12-10 promoted names (5-minute bars, published gates recomputed at each cut): **CAG's bar only turned green at 15:45 ET** (a 15:40 read misses it) and **GIS's only at the close** (every pre-close read misses it); LTH and IP (2026-12-07) were stable at every cut. So an early read is a WORKING list for the close, not a settled one - and the settled read still has to exist.
+
+**The change.** Two slots, two files:
+- **cron #04 at 15:40 ET** - the **LIVE, provisional** read, `reversal-bullish-3_55.{md,csv}` (the filename stays for series continuity), entry = today's 16:00 close, actionable before the bell. It must publish FIRST and ALWAYS, and must never be overwritten by a later read.
+- **cron #04b at 16:25 ET** (new) - the **SETTLED** read, `reversal-bullish-settled.{md,csv}`, entry = the NEXT session's open, cross-checked against `market-recap get_quotes` (as_of 16:00:00 ET) with the >0.3% disagreement rule.
+
+The 2026-12-11 fire proved the live slot end to end: fired 15:40, artifacts pushed **15:43:37 and 15:44:48 ET**, and the artifact's method bullet reads "The candle is read at ~15:40 ET - twenty minutes before the close" (the read-clock correction landed). Result: **0 of 849** names passed (13 candle-gate survivors all failed the v5 volume-conviction floor) - nothing to trade, and nothing missed.
+
+**The 16:25 slot's first fire was blocked by the platform for 695 minutes** and resumed on Saturday, so its artifact is a **delayed replay** (`mode: SETTLED_REPLAY`, rebuilt from the settled bars) and it published `degraded_sources: 2` - the stall and the Nasdaq-only history source. The platform's own run record shows the dispatch as 42 ms, which is why the stall is invisible there.
+
+**Two defects this exposed, both still open:** (1) the engine's method bullets hardcode a 15:55 read clock - the proper fix is a `--read-clock` argument on `tools/reversal_bullish.py`, with the prompt correcting the wording until that lands; (2) `tools/reversal_bullish.py` writes a FIXED stem, so the #04b slot must run it into a scratch out-dir and move the files, or it would overwrite cron #04's live artifact.
+

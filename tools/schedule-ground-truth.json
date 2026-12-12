@@ -19,7 +19,7 @@
       "session_mode": "new"
     },
     "04-reversal-bullish-3:55.md": {
-      "schedule": "55 15 * * 1-5",
+      "schedule": "40 15 * * 1-5",
       "timezone": "America/New_York",
       "session_mode": "new"
     },
@@ -147,6 +147,11 @@
       "schedule": "10 17 * * 1-5",
       "session_mode": "new",
       "timezone": "America/New_York"
+    },
+    "04b-reversal-bullish-settled.md": {
+      "schedule": "25 16 * * 1-5",
+      "timezone": "America/New_York",
+      "session_mode": "new"
     }
   },
   "spec_contracts": {
