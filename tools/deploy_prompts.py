@@ -35,7 +35,13 @@ PROMPTS = os.path.join(REPO, "cloud-prompts", "cron-prompts")
 TASKS = {
     "01-weekly-mcp-health-check.md":            ("459082178638008", "0 2 * * 0"),
     "02-asia-pre-market-reactions.md":          ("457173826801866", "30 6 * * 1-5"),
-    "04-reversal-bullish-3:55.md":              ("457170140713209", "55 15 * * 1-5"),
+    # Changed 2026-12-11: the Bonde reversal-bullish read was split in two. #04 fires at
+    # 15:40 ET and publishes the LIVE, provisional read (entry = today's close, actionable
+    # before the bell); #04b fires at 16:25 ET and publishes the SETTLED read (entry = the
+    # next session's open). Two files, never one - the later fire must not overwrite the
+    # earlier one's artifact.
+    "04-reversal-bullish-3:55.md":              ("457170140713209", "40 15 * * 1-5"),
+    "04b-reversal-bullish-settled.md":          ("472880700338351", "25 16 * * 1-5"),
     "05-eod-international-daily.md":            ("457951662133387", "30 16 * * 1-5"),
     "06-stock-screener-pattern-study-backlog.md": ("457172664209604", "0 15 * * 6"),
     "07-stock-screener-focus-rvol-09:45.md":     ("446509795921995", "45 9 * * 1-5"),
