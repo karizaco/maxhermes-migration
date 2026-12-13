@@ -154,6 +154,24 @@
       "session_mode": "new"
     }
   },
+  "guarded_externals": {
+    "_note": "A SECOND class of guarded routine. Every routine in `routines` is a fleet `.md` routine whose prompt copy lives in THIS repo, and four copies of that roster (deploy_prompts.py TASKS, gen_roster.py ARTIFACTS, the auditor's STEP 4 table, the README index) are all keyed by the `.md` suffix. Some live cron tasks are guarded too but live OUTSIDE that convention - no prompt copy here, and a name without `.md`. They get their own map so the `.md` convention is never loosened: cron #91 checks them exactly like the fleet (schedule drift, roster completeness, session mode, conversation hygiene), and the four copies stay untouched. Schedules confirmed on 2026-12-13: archive-flip-monitor-daily fires 8-hourly at 00:00/08:00/16:00 ET (the outputs repo's README still prints a stale `30 7 * * *` line), and cron19-outcome-check fires at 10:30 ET on 2026-12-14 and 2026-12-15 (its own prompt still prints a stale `45 7 14,15 12 *` line).",
+    "archive-flip-monitor-daily": {
+      "schedule": "0 */8 * * *",
+      "timezone": "America/New_York",
+      "session_mode": "sessionId",
+      "session_id": "464468731576497",
+      "fixed_conversation": true,
+      "note": "Deliberately bound to the '[UNARCHIVING ROUTINE]' conversation: the reuse is the DESIGN, so the guard verifies the binding and never reports the reuse as a fault. Its prompt copy lives in karizaco/minimax-cloud-outputs (archive-monitor/PROMPT.md), not in this repo, so there is no prompt- or spec-drift comparison for it."
+    },
+    "cron19-outcome-check": {
+      "schedule": "30 10 14,15 12 *",
+      "timezone": "America/New_York",
+      "session_mode": "new",
+      "expires": "2026-12-15",
+      "note": "Temporary, self-deleting verification routine (it removes its own task). Guarded only while it exists: from 2026-12-16 ET its absence is expected, so it must never become a permanent MISSING or roster-gap finding. No prompt copy in any repo - the prompt lives only in the scheduler."
+    }
+  },
   "spec_contracts": {
     "_note": "RUNTIME-FETCHED SPEC CONTRACT (added 2026-11-06). Every routine fetches its PROCEDURE from this repo at RUN time, so a deployed prompt can be byte-identical to the repo while the behaviour comes from a spec that differs from the repo - the exact failure that shipped cron #15's hardcoded UTC-4 offset and cron #09's LIMIT caps. A prompt hash cannot see that. `spec_path` is the file the routine's PROMPT names (the detector derives the path from the DEPLOYED prompt and compares it with this one); `bundle` is the directory searched for the liveness marker; `marker` is a token that MUST still exist in that bundle - the section the routine is supposed to produce. A spec that lost its procedure section is drift a prompt hash will never catch.",
     "routines": {

@@ -187,6 +187,216 @@ def load_ground_truth(path=GROUND_TRUTH_PATH):
     return out
 
 
+def load_guarded_externals(path=GROUND_TRUTH_PATH):
+    """Load the SECOND class of guarded routine: {cron_name: entry}.
+
+    Not every guarded routine is a fleet `.md` routine. Some live cron tasks have
+    no prompt copy in this repo at all - their prompt lives in the outputs repo, or
+    only in the scheduler - and their names do not carry the `.md` suffix. They are
+    guarded all the same (schedule, roster, session mode, conversation), so they get
+    their own map instead of being forced into the `.md` roster, whose four copies
+    are all keyed by that suffix.
+
+    Entry fields beyond the fleet's three:
+      session_id          -- the conversation a fixed-conversation routine is
+                             deliberately bound to
+      fixed_conversation  -- True when reusing that one conversation is the DESIGN
+      expires             -- ET date after which the routine is expected to be GONE
+                             (it deletes itself); after that, its absence is not a
+                             MISSING finding
+    """
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for name, v in (doc.get("guarded_externals") or {}).items():
+        if name.startswith("_") or not isinstance(v, dict) or "schedule" not in v:
+            continue
+        out[name] = {
+            "schedule": v["schedule"],
+            "timezone": v.get("timezone", EXPECTED_TZ),
+            "session_mode": v.get("session_mode", SESSION_MODE_DEFAULT),
+            "session_id": v.get("session_id", ""),
+            "fixed_conversation": bool(v.get("fixed_conversation")),
+            "expires": v.get("expires", ""),
+        }
+    return out
+
+
+def runs_for_task_in_chunks(task_id, globs=TOOL_RESULT_GLOBS):
+    """One task's runs, from the persisted cron_read view=runs chunks.
+
+    The chunk tree is ~1.5 GB, so it is NOT parsed wholesale to answer one
+    question: the files that mention this task id are found by a byte search
+    first, and only those are parsed.
+    """
+    patterns = (globs,) if isinstance(globs, str) else tuple(globs)
+    needle = str(task_id).encode()
+    paths = []
+    for pat in patterns:
+        for path in glob.glob(pat):
+            if path in paths:
+                continue
+            try:
+                with open(path, "rb") as fh:
+                    if needle in fh.read():
+                        paths.append(path)
+            except OSError:
+                continue
+    runs = []
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                raw = fh.read()
+        except OSError:
+            continue
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            i = raw.find('{"ok"')
+            if i < 0:
+                continue
+            try:
+                doc = json.loads(raw[i:])
+            except ValueError:
+                continue
+        if not isinstance(doc, dict):
+            continue
+        resp = doc.get("response")
+        if not isinstance(resp, dict):
+            resp = doc
+        got = resp.get("runs")
+        if isinstance(got, list):
+            runs.extend(r for r in got if isinstance(r, dict))
+    return runs
+
+
+def fetch_task_runs(task_id, timeout=45):
+    """Fetch one task's run history through the MCP bridge.
+
+    Returns (runs, error). The bridge is asked in BOTH the forms this fleet has
+    used -- the `tool_name=/arguments=` form the cron prompts use and the
+    `--tool/--args` form the repair path uses -- and the first parseable answer
+    wins. If neither works the error is RETURNED, never guessed: a check that
+    could not run is reported as NOT CHECKED, never as clean.
+    """
+    import subprocess
+    args = json.dumps({"view": "runs", "task_id": str(task_id)})
+    attempts = (
+        ["mcp_invoke", "--tool", "cron_read", "--args", args],
+        ["mcp_invoke", "tool_name=cron_read", "arguments=" + args],
+    )
+    last = "the MCP bridge returned no usable answer"
+    for cmd in attempts:
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except Exception as exc:                         # noqa: BLE001
+            last = f"{type(exc).__name__}: {exc}"
+            continue
+        raw = (res.stdout or "") + (res.stderr or "")
+        try:
+            doc = json.loads(raw)
+        except ValueError:
+            last = "the MCP bridge did not return JSON"
+            continue
+        if not isinstance(doc, dict):
+            last = "the MCP bridge returned a non-object"
+            continue
+        resp = doc.get("response")
+        if not isinstance(resp, dict):
+            resp = doc
+        runs = resp.get("runs")
+        if isinstance(runs, list):
+            return runs, None
+        last = "the MCP bridge returned no runs array"
+    return None, last
+
+
+def sanitize_fetched_runs(runs, now_ms=None, floor_ms=None):
+    """Keep only the fetched runs that could really have happened.
+
+    The bridge is authoritative about WHAT it returns, but a malformed row must
+    not become a finding: a run without a session id or with an impossible
+    timestamp is dropped, exactly as the hand-written table drops them.
+    """
+    if now_ms is None:
+        now_ms = int(datetime.now(_et_tz()).timestamp() * 1000)
+    if floor_ms is None:
+        floor_ms = int(datetime(2020, 1, 1, tzinfo=_et_tz()).timestamp() * 1000)
+    out = []
+    for r in runs or []:
+        if not isinstance(r, dict):
+            continue
+        sid = r.get("session_id")
+        ts = r.get("scheduled_at_ms")
+        if not isinstance(sid, (int, str)) or not isinstance(ts, (int, str)):
+            continue
+        try:
+            sid = int(sid)
+            ts = int(ts)
+        except (TypeError, ValueError):
+            continue
+        if ts < floor_ms or ts > now_ms + 36 * 3600 * 1000:
+            continue
+        r = dict(r)
+        r["session_id"] = sid
+        r["scheduled_at_ms"] = ts
+        out.append(r)
+    return out
+
+
+def merge_runs(runs_by_task, fetched):
+    """Merge fetched runs into a run table, dropping exact duplicates.
+
+    The same run can arrive twice (once in the agent's hand-written table and
+    once from the bridge), and a doubled run would look like two fires.
+    """
+    def _key(run):
+        # The same run can arrive as a string id (hand-written table) or an int
+        # (the bridge), so the dedup key is normalised before it is compared.
+        try:
+            return (int(run.get("session_id")), int(run.get("scheduled_at_ms")))
+        except (TypeError, ValueError):
+            return (run.get("session_id"), run.get("scheduled_at_ms"))
+
+    added = 0
+    for tid, runs in (fetched or {}).items():
+        have = runs_by_task.setdefault(str(tid), [])
+        seen = {_key(r) for r in have}
+        for r in runs:
+            if not isinstance(r, dict):
+                continue
+            key = _key(r)
+            if key in seen:
+                continue
+            seen.add(key)
+            have.append(r)
+            added += 1
+    return added
+
+
+def expired_externals(EXTERNALS, now):
+    """The externals whose `expires` date has passed (ET), by name.
+
+    A temporary routine that deletes itself must stop being EXPECTED once it is
+    gone, or its own successful self-deletion becomes a permanent MISSING finding.
+    """
+    out = set()
+    for name, v in (EXTERNALS or {}).items():
+        exp = v.get("expires")
+        if not exp:
+            continue
+        try:
+            last = datetime.strptime(str(exp), "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if now.date() > last:
+            out.add(name)
+    return out
+
+
 def load_spec_contracts(path=GROUND_TRUTH_PATH):
     """Load {cron_name: {spec_path, bundle, marker}} from the ground-truth file.
 
@@ -476,20 +686,22 @@ def parse_cron(schedule):
     if len(parts) != 5:
         return None
     minute, hour, dom, month, dow = parts
+    # cron dow 7 IS Sunday, the same day as dow 0. Mapping 7 -> 0 and dropping the
+    # duplicate is what makes `*` come out as exactly [0,1,2,3,4,5,6]: with the
+    # duplicate 0 the list was 8 long, `dow_star` was never True, and a DOM-pinned
+    # schedule (`30 10 14,15 12 *`) matched EVERY day of the month instead of the
+    # 14th and the 15th - measured 2026-12-13: 10 fires counted where the truth was 2.
+    dows = {0 if d == 7 else d for d in _expand_cron_field(dow, 0, 7)}
     spec = {
         "minutes": sorted(_expand_cron_field(minute, 0, 59)),
         "hours": sorted(_expand_cron_field(hour, 0, 23)),
         "doms": sorted(_expand_cron_field(dom, 1, 31)),
         "months": sorted(_expand_cron_field(month, 1, 12)),
-        "dows": sorted(_expand_cron_field(dow, 0, 7)),
+        "dows": sorted(dows),
         "raw": schedule.strip(),
     }
     if not spec["minutes"] or not spec["hours"]:
         return None
-    if 7 in spec["dows"]:                       # cron dow 7 == Sunday
-        spec["dows"].remove(7)
-        spec["dows"].append(0)
-        spec["dows"].sort()
     return spec
 
 
@@ -544,7 +756,16 @@ def routine_window(spec):
     """
     dows = spec["dows"]
     per_day = len(spec["hours"]) * len(spec["minutes"])
-    if len(dows) >= 7:                         # every day
+    dom_star = spec["doms"] == list(range(1, 32))
+    month_star = spec["months"] == list(range(1, 13))
+    if not dom_star:
+        # A day-of-month-pinned routine (`30 10 14,15 12 *`) fires on NAMED DAYS,
+        # not on a weekday pattern: its cycle is a month (a year when the month is
+        # pinned too) and its fires per cycle are the named days it fires on. No
+        # fleet routine uses this shape, so this branch cannot move their windows.
+        cycle_days = 365 if not month_star else 31
+        fires = per_day * len(spec["doms"]) * (len(spec["months"]) if not month_star else 1)
+    elif len(dows) >= 7:                       # every day
         cycle_days, fires = 1, per_day
     elif len(dows) == 1:                       # one day a week
         cycle_days, fires = 7, per_day
@@ -584,12 +805,20 @@ def classify_reuse(spec, group_runs, now_ms, tz=None):
 # ---------------------------------------------------------------------------
 
 def check_roster(tasks, EXPECTED):
-    """Compare the LIVE roster with the ground truth, by count and by name."""
+    """Compare the LIVE roster with the ground truth, by count and by name.
+
+    The roster has TWO classes of guarded routine: the fleet's `.md` routines and
+    the GUARDED EXTERNALS -- live cron tasks with no `.md` prompt copy in this repo.
+    Both are counted, because a guarded external that is live but unrostered is
+    exactly as unchecked as a `.md` routine that is live but unrostered.
+    """
     live = set()
     for t in tasks:
         name = urllib.parse.unquote(t.get("cron_name", ""))
-        if name.startswith("@") or not name.endswith(".md"):
-            continue                             # self-reminders and one-offs are not fleet routines
+        if name.startswith("@"):
+            continue                             # self-reminders are not fleet routines
+        if not name.endswith(".md") and name not in EXPECTED:
+            continue                             # a one-off task is not a fleet routine
         live.add(name)
     expected = set(EXPECTED)
     return {
@@ -963,11 +1192,17 @@ def check_prompt_drift(tasks, repo_dir):
 
 
 def check_session_modes(tasks, EXPECTED):
-    """L1: live session.mode vs the ground truth."""
-    findings = []
+    """L1: live session.mode (and session BINDING) vs the ground truth.
+
+    A guarded external may be deliberately bound to ONE conversation. The ground
+    truth records WHICH conversation it is bound to, so a RE-POINTED binding is
+    caught even though the mode itself is unchanged. A deliberate binding is not a
+    finding; a CHANGED one is.
+    """
+    findings, bindings = [], []
     for t in tasks:
         name = urllib.parse.unquote(t.get("cron_name", ""))
-        if not name.endswith(".md") or name not in EXPECTED:
+        if name not in EXPECTED:
             continue
         want = EXPECTED[name].get("session_mode", SESSION_MODE_DEFAULT)
         sess = t.get("session") or {}
@@ -981,7 +1216,21 @@ def check_session_modes(tasks, EXPECTED):
                 "expected_session_mode": want,
                 "live_session_id": live_sid,
             })
-    return findings
+            continue
+        want_sid = EXPECTED[name].get("session_id") or ""
+        if want_sid and live_sid != want_sid:
+            # The MODE is still what the ground truth records, but the routine is
+            # bound to a DIFFERENT conversation than the one of record. That is a
+            # real change and it is REPORTED, never repaired.
+            bindings.append({
+                "task_id": t.get("task_id"),
+                "cron_name": name,
+                "live_session_mode": live_mode,
+                "expected_session_mode": want,
+                "live_session_id": live_sid,
+                "expected_session_id": want_sid,
+            })
+    return findings, bindings
 
 
 def check_conversation_reuse(tasks, runs_by_task, EXPECTED=None, now_ms=None, tz=None):
@@ -990,33 +1239,84 @@ def check_conversation_reuse(tasks, runs_by_task, EXPECTED=None, now_ms=None, tz
     Every reuse is reported. Whether it is LIVE or HISTORICAL is decided per routine,
     from that routine's own schedule (see `classify_reuse`) -- never by a flat date
     filter, and never by the age of the older run alone.
+
+    A routine deliberately bound to ONE conversation is the exception, and the
+    ground truth says so: its runs sharing a session_id is the DESIGN, not a fault.
+    What is checked for such a routine is that the conversation it reused is the
+    one the ground truth records -- a binding that moved is a real finding.
     """
     EXPECTED = EXPECTED or {}
     if now_ms is None:
         now_ms = int(datetime.now(tz or _et_tz()).timestamp() * 1000)
-    findings, checked = [], []
+    findings, checked, fixed_checked = [], [], []
     for t in tasks:
         name = urllib.parse.unquote(t.get("cron_name", ""))
-        if not name.endswith(".md"):
+        entry = EXPECTED.get(name) or {}
+        is_external = bool(entry.get("external"))
+        if not name.endswith(".md") and not is_external:
             continue
         tid = str(t.get("task_id"))
         runs = sorted(runs_by_task.get(tid, []),
                       key=lambda r: r.get("scheduled_at_ms") or 0)
         if not runs:
-            continue
+            if entry.get("fixed_conversation"):
+                fixed_checked.append({
+                    "cron_name": name,
+                    "task_id": t.get("task_id"),
+                    "runs": 0,
+                    "distinct_conversations": 0,
+                    "expected_session_id": entry.get("session_id") or "",
+                })
+            continue            # no run history in this cycle is not a finding
         sids = [r.get("session_id") for r in runs]
-        distinct = sorted({s for s in sids if s})
+        distinct = sorted({str(s) for s in sids if s})
+        # The window comes from the GROUND TRUTH's schedule. The live schedule is the
+        # thing that gets corrupted (the GUI collapses `1-5` to `1`), so deriving a
+        # window from it would silently narrow the window of every weekday routine.
+        schedule = entry.get("schedule") or ""
+        spec = parse_cron(schedule)
+        if entry.get("fixed_conversation"):
+            want_sid = entry.get("session_id") or ""
+            fixed_checked.append({
+                "cron_name": name,
+                "task_id": t.get("task_id"),
+                "runs": len(runs),
+                "distinct_conversations": len(distinct),
+                "expected_session_id": want_sid,
+            })
+            for sid in distinct:
+                if want_sid and str(sid) == str(want_sid):
+                    continue        # the recorded conversation itself: by design
+                same = [r for r in runs if str(r.get("session_id")) == str(sid)]
+                if same:
+                    cls = classify_reuse(spec, same, now_ms, tz)
+                    findings.append({
+                        "kind": "CONV-BINDING",
+                        "task_id": t.get("task_id"),
+                        "cron_name": name,
+                        "session_id": sid,
+                        "expected_session_id": want_sid,
+                        "runs": len(runs),
+                        "distinct_conversations": len(distinct),
+                        "schedule": schedule,
+                        "classification": cls["classification"],
+                        "window_fires": cls["window_fires"],
+                        "fires_since": cls["fires_since"],
+                        "cycle_days": cls["cycle_days"],
+                        "reason": cls["reason"],
+                        "reused_in_runs": [
+                            {"scheduled_at_ms": r.get("scheduled_at_ms"),
+                             "run_id": r.get("run_id")} for r in same
+                        ],
+                    })
+                    break
+            continue
         checked.append({
             "cron_name": name,
             "task_id": t.get("task_id"),
             "runs": len(runs),
             "distinct_conversations": len(distinct),
         })
-        # The window comes from the GROUND TRUTH's schedule. The live schedule is the
-        # thing that gets corrupted (the GUI collapses `1-5` to `1`), so deriving a
-        # window from it would silently narrow the window of every weekday routine.
-        schedule = (EXPECTED.get(name) or {}).get("schedule") or ""
-        spec = parse_cron(schedule)
         for sid in distinct:
             same = [r for r in runs if r.get("session_id") == sid]
             if len(same) > 1:
@@ -1039,8 +1339,7 @@ def check_conversation_reuse(tasks, runs_by_task, EXPECTED=None, now_ms=None, tz
                     ],
                 })
                 break
-    return findings, checked
-
+    return findings, checked, fixed_checked
 
 
 def lint_shared_scripts(repo_dir=None):
@@ -1138,6 +1437,8 @@ def main():
     ap.add_argument("--repo", help="repo clone to compare the run-time specs against")
     ap.add_argument("--no-spec-check", action="store_true",
                     help="skip the skill-spec drift check (schedule + conversation only)")
+    ap.add_argument("--no-fetch-externals", action="store_true",
+                    help="do not fetch the guarded externals' own run history")
     ap.add_argument("--spec-timeout", type=int, default=30,
                     help="per-URL timeout for the spec fetch (seconds)")
     args = ap.parse_args()
@@ -1167,6 +1468,10 @@ def main():
         CONTRACTS = load_spec_contracts(args.ground_truth)
     except Exception:                               # noqa: BLE001
         CONTRACTS = {}
+    try:
+        EXTERNALS = load_guarded_externals(args.ground_truth)
+    except Exception:                               # noqa: BLE001
+        EXTERNALS = {}
 
     now = datetime.now(_et_tz())
     if args.now:
@@ -1175,6 +1480,27 @@ def main():
         except ValueError:
             print("ERROR: --now must be epoch seconds")
             return 2
+
+    # TWO CLASSES OF GUARDED ROUTINE. The fleet's `.md` routines and the guarded
+    # externals are checked by the SAME checks, so both go into one expected set.
+    # A guarded external past its `expires` date has done its job and is expected
+    # to be GONE (it deletes itself), so it leaves the expected set entirely -- it
+    # is then neither expected-live nor a roster gap, whichever way it went.
+    EXPIRED = expired_externals(EXTERNALS, now)
+    EXPECTED_ALL = dict(EXPECTED)
+    for _name, _v in EXTERNALS.items():
+        _e = dict(_v)
+        _e["external"] = True
+        EXPECTED_ALL[_name] = _e
+    # A retired external that has GONE (it deletes itself) is neither expected
+    # nor a roster gap: it must not raise a MISSING finding every night after
+    # it has done its job. One that is STILL there is retired but not gone, and
+    # it stays in the roster on both sides so the numbers still balance.
+    _live_names = set()
+    for _t in tasks:
+        _live_names.add(urllib.parse.unquote(_t.get("cron_name", "")))
+    RETIRED_GONE = set(_n for _n in EXPIRED if _n not in _live_names)
+    EXPECTED_ROSTER = set(EXPECTED_ALL) - RETIRED_GONE
 
     drift, unknown, missing = [], [], []
     seen = set()
@@ -1186,14 +1512,14 @@ def main():
         name = urllib.parse.unquote(t.get("cron_name", ""))
         if name.startswith("@"):
             continue                      # self-reminders are not fleet routines
-        if not name.endswith(".md"):
-            continue
+        entry = EXPECTED_ALL.get(name)
+        if entry is None:
+            if name.endswith(".md"):
+                unknown.append(name)     # a live .md routine the ground truth lacks
+            continue                      # a one-off task is not a fleet routine
         seen.add(name)
-        if name not in EXPECTED:
-            unknown.append(name)
-            continue
-        want_sched = EXPECTED[name]["schedule"]
-        want_tz = EXPECTED[name]["timezone"]
+        want_sched = entry["schedule"]
+        want_tz = entry["timezone"]
         live_sched = (t.get("schedule") or "").strip()
         live_tz = (t.get("timezone") or "").strip()
         if live_sched != want_sched or live_tz != want_tz:
@@ -1208,13 +1534,13 @@ def main():
                 "model": t.get("model"),
             })
 
-    for name in EXPECTED:
+    for name in EXPECTED_ROSTER:
         if name not in seen:
             missing.append(name)
 
-    mode_findings = check_session_modes(tasks, EXPECTED)
+    mode_findings, binding_findings = check_session_modes(tasks, EXPECTED_ALL)
 
-    roster = check_roster(tasks, EXPECTED)
+    roster = check_roster(tasks, EXPECTED_ROSTER)
 
     reuse_findings, conv_checked = [], []
     run_files = 0
@@ -1228,8 +1554,36 @@ def main():
         runs_by_task, rejected = parse_runs_file(args.runs_file, now_ms=now_ms)
     elif not args.no_run_chunks:
         runs_by_task, run_files = scan_run_chunks(args.run_chunks)
-    reuse_findings, conv_checked = check_conversation_reuse(tasks, runs_by_task,
-                                                            EXPECTED=EXPECTED, now_ms=now_ms)
+    # The guarded externals are NOT in the agent's hand-written run table (they
+    # are not .md routines), so their own history is fetched here. Without it
+    # their conversation hygiene would be silently unchecked -- the exact failure
+    # mode this guard exists to catch.
+    externals_fetched = 0
+    external_errors = []
+    if EXTERNALS and not args.no_fetch_externals:
+        for _t in tasks:
+            _name = urllib.parse.unquote(_t.get("cron_name", ""))
+            if _name not in EXTERNALS:
+                continue
+            _tid = str(_t.get("task_id"))
+            _runs, _err = fetch_task_runs(_tid)
+            if _runs is None:
+                # The bridge did not answer. The sandbox may still hold the
+                # persisted result of an EARLIER cron_read view=runs call for this
+                # task, and that is the same evidence -- so look there before
+                # declaring the check impossible.
+                _runs = runs_for_task_in_chunks(_tid, args.run_chunks)
+                if _runs:
+                    _err = None
+                    _runs = sanitize_fetched_runs(_runs, now_ms=now_ms)
+                    externals_fetched += merge_runs(runs_by_task, {_tid: _runs})
+                    continue
+                external_errors.append(f"{_name}: {_err}")
+                continue
+            _runs = sanitize_fetched_runs(_runs, now_ms=now_ms)
+            externals_fetched += merge_runs(runs_by_task, {_tid: _runs})
+    reuse_findings, conv_checked, fixed_checked = check_conversation_reuse(
+        tasks, runs_by_task, EXPECTED=EXPECTED_ALL, now_ms=now_ms)
     live_reuse = [r for r in reuse_findings if r.get("classification") == "LIVE"]
     hist_reuse = [r for r in reuse_findings if r.get("classification") != "LIVE"]
 
@@ -1284,7 +1638,11 @@ def main():
     report = {"drift": drift, "unknown_routines": unknown, "missing_routines": missing,
               "roster": roster,
               "session_mode_findings": mode_findings,
+              "session_binding_findings": binding_findings,
               "conversation_reuse_findings": reuse_findings,
+              "fixed_conversation_checked": fixed_checked,
+              "expired_externals": sorted(EXPIRED),
+              "retired_and_gone": sorted(RETIRED_GONE),
               "conversation_reuse_live": live_reuse,
               "conversation_reuse_historical": hist_reuse,
               "conversation_checked": conv_checked,
@@ -1300,8 +1658,8 @@ def main():
         report["repaired"] = repair(drift)
 
     lint_problems = lint_shared_scripts(repo_dir=repo_dir)
-    findings = bool(drift or unknown or missing or mode_findings or live_reuse
-                     or lint_problems or spec_findings or spec_error
+    findings = bool(drift or unknown or missing or mode_findings or binding_findings
+                     or live_reuse or lint_problems or spec_findings or spec_error
                      or not roster["match"])
 
     if args.json:
@@ -1339,6 +1697,10 @@ def main():
             print(f"SESSION-MODE  {m['cron_name']}: live mode='{m['live_session_mode']}' "
                   f"expected '{m['expected_session_mode']}' "
                   f"(task_id {m['task_id']}, session_id {m['live_session_id'] or '-'})")
+        for b in binding_findings:
+            print(f"SESSION-BINDING  {b['cron_name']}: bound to conversation "
+                  f"'{b['live_session_id']}' but the ground truth records "
+                  f"'{b['expected_session_id']}' (task_id {b['task_id']}) -- REPORT, never repair")
         if rejected:
             print(f"WARNING: {rejected} run-table line(s) rejected as malformed "
                   f"-- a mis-copied digit cannot create a false reuse finding")
@@ -1346,8 +1708,18 @@ def main():
         convos = sum(c["distinct_conversations"] for c in conv_checked)
         print(f"CONVERSATIONS  {len(conv_checked)} routines checked, {fires} recent run(s), "
               f"{convos} distinct conversation(s)")
+        if EXTERNALS:
+            print(f"GUARDED EXTERNALS  {len(EXTERNALS)} routine(s) outside the .md "
+                  f"convention; {externals_fetched} run(s) fetched from the bridge")
+            for _e in external_errors:
+                print(f"GUARDED-EXTERNAL-RUNS NOT CHECKED  {_e}")
         for r in reuse_findings:
             cls = r.get("classification", "LIVE")
+            if r.get("kind") == "CONV-BINDING":
+                print(f"CONV-BINDING {cls}  {r['cron_name']}: {len(r['reused_in_runs'])} run(s) "
+                      f"used conversation {r['session_id']}, but the ground truth binds it to "
+                      f"conversation {r['expected_session_id']} (task_id {r['task_id']})")
+                continue
             print(f"CONV-REUSE {cls}  {r['cron_name']}: conversation {r['session_id']} was used by "
                   f"{len(r['reused_in_runs'])} runs (task_id {r['task_id']})")
             if r.get("window_fires") is not None:
@@ -1362,6 +1734,10 @@ def main():
                                                   _et_tz()).strftime("%Y-%m-%d %H:%M ET")
                 print(f"           run_id {rr.get('run_id')} scheduled {when}")
         print(f"conversation reuse: {len(live_reuse)} live, {len(hist_reuse)} historical")
+        for fxc in fixed_checked:
+            print(f"FIXED-CONVERSATION  {fxc['cron_name']}: bound to conversation "
+                  f"{fxc['expected_session_id'] or '-'} by design; {fxc['runs']} run(s), "
+                  f"{fxc['distinct_conversations']} distinct conversation(s) -- verified, not a finding")
         if args.no_spec_check:
             print("spec drift: NOT CHECKED (--no-spec-check)")
         elif spec_error:
@@ -1427,7 +1803,16 @@ def main():
         elif not args.no_spec_check:
             print(f"prompt drift: {len(prompt_findings)} of {prompt_checked} deployed "
                   f"prompts differ from the repo (tip-verified)")
+        for b in binding_findings:
+            print(f"SESSION-BINDING {b['cron_name']}: bound to conversation "
+                  f"'{b['live_session_id']}' but the ground truth records "
+                  f"'{b['expected_session_id']}' (task_id {b['task_id']})")
         for r in live_reuse:
+            if r.get("kind") == "CONV-BINDING":
+                print(f"CONV-BINDING LIVE {r['cron_name']}: {len(r['reused_in_runs'])} run(s) used "
+                      f"conversation {r['session_id']}, but the ground truth binds it to conversation "
+                      f"{r['expected_session_id']} (task_id {r['task_id']})")
+                continue
             print(f"CONV-REUSE LIVE {r['cron_name']}: conversation {r['session_id']} was used by "
                   f"{len(r['reused_in_runs'])} runs (task_id {r['task_id']})")
         print("--- END REPLY BLOCK ---")

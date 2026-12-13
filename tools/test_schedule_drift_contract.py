@@ -44,6 +44,10 @@ SD_PATH = ROOT / "tools" / "schedule-drift.py"
 FIX = ROOT / "tools" / "fixtures" / "schedule_drift"
 GROUND_TRUTH = ROOT / "tools" / "schedule-ground-truth.json"
 
+# The stub MCP bridge used by the bridge-fetch cases: it answers a
+# cron_read view=runs for ONE task id, taken from the arguments.
+STUB_BRIDGE = "#!/usr/bin/env python3\n\"\"\"A stub MCP bridge: answers a cron_read view=runs for ONE task id.\n\nThe task id is taken from the arguments, so asking about a different task\nreturns that task's runs and nothing else. Set STUB_STRAY=1 to answer with a\nrun on a conversation OTHER than the recorded one.\n\"\"\"\nimport json\nimport os\nimport sys\n\ntask_id = None\nargs = []\nfor a in sys.argv[1:]:\n    if a.startswith(\"arguments=\"):\n        args.append(a[len(\"arguments=\"):])\n    elif a.startswith(\"--args\"):\n        args.append(sys.argv[sys.argv.index(a) + 1] if a in sys.argv else \"{}\")\n    elif a.startswith(\"{\"):\n        args.append(a)\nsid = \"777000999888\" if os.environ.get(\"STUB_STRAY\") else \"464468731576497\"\nfor raw in args:\n    try:\n        obj = json.loads(raw)\n    except ValueError:\n        continue\n    if isinstance(obj, dict) and obj.get(\"task_id\"):\n        task_id = str(obj[\"task_id\"])\nruns = []\nif task_id:\n    runs = [\n        {\"task_id\": task_id, \"session_id\": 464468731576497,\n         \"scheduled_at_ms\": 1793912400000},\n        {\"task_id\": task_id, \"session_id\": int(sid),\n         \"scheduled_at_ms\": 1793941200000},\n    ]\nprint(json.dumps({\"ok\": True, \"response\": {\"runs\": runs}}))\n" + ""
+
 PASS = "PASS"
 FAIL = "FAIL"
 SKIP = "SKIP"
@@ -69,8 +73,20 @@ def load_ground_truth():
     return doc
 
 
-def build_tasks(drop=(), rename=None):
-    """A `cron_read view=list` payload covering every ground-truth routine."""
+def load_externals():
+    """The second class of guarded routine: live tasks outside the .md convention."""
+    doc = load_ground_truth()
+    return {n: v for n, v in (doc.get("guarded_externals") or {}).items()
+            if not n.startswith("_")}
+
+
+def build_tasks(drop=(), rename=None, extra=()):
+    """A `cron_read view=list` payload covering every ground-truth routine.
+
+    BOTH classes of guarded routine are in the payload: the fleet's `.md` routines
+    and the guarded externals, which are live tasks that do not follow the `.md`
+    naming convention and have no prompt copy in this repo.
+    """
     doc = load_ground_truth()
     contracts = doc.get("spec_contracts", {}).get("routines", {})
     tasks = []
@@ -92,6 +108,20 @@ def build_tasks(drop=(), rename=None):
             "prompt": prompt,
             "next_run": 0,
         })
+    for i, (name, v) in enumerate(sorted(load_externals().items())):
+        if name in drop:
+            continue
+        tasks.append({
+            "task_id": str(900000000000000 + i),
+            "cron_name": name,
+            "schedule": v["schedule"],
+            "timezone": v.get("timezone", "America/New_York"),
+            "enabled": True,
+            "session": {"mode": v.get("session_mode", "new"),
+                        "session_id": v.get("session_id", "")},
+            "prompt": f"# synthetic prompt for {name}\n",
+            "next_run": 0,
+        })
     if rename:
         for t in tasks:
             if t["cron_name"] == rename[0]:
@@ -100,18 +130,19 @@ def build_tasks(drop=(), rename=None):
             "response": {"tasks": tasks, "has_more": False}}
 
 
-def run_detector(tasks, runs_file=None, extra=(), spec_check=False):
+def run_detector(tasks, runs_file=None, extra=(), spec_check=False, now=NOW):
     """Run the guard exactly the way cron #91 runs it.
 
     `spec_check=True` turns the skill-spec comparison ON (it is off by default
-    here because it costs one live fetch per routine).
+    here because it costs one live fetch per routine). `now` moves the
+    reference time, so a routine past its expiry can be exercised.
     """
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False,
                                      encoding="utf-8") as fh:
         json.dump(tasks, fh)
         tasks_path = fh.name
     cmd = [sys.executable, str(SD_PATH), "--tasks", tasks_path,
-           "--now", str(NOW)]
+           "--now", str(now)]
     if not spec_check:
         cmd.append("--no-spec-check")
     if runs_file:
@@ -205,11 +236,13 @@ def main():
     # ==============================================================================
     code, out = run_detector(build_tasks())
     m = re.search(r"roster: (\d+) live / (\d+) expected", out)
-    if m and m.group(1) == m.group(2) == str(len(ground)):
+    n_guarded = len(ground) + len(load_externals())
+    if m and m.group(1) == m.group(2) == str(n_guarded):
         results.append((PASS, f"the reply reports roster: {m.group(1)} live / "
-                              f"{m.group(2)} expected (equal)"))
+                              f"{m.group(2)} expected (equal, both classes counted)"))
     else:
-        results.append((FAIL, f"roster line wrong or missing: {m.group(0) if m else 'ABSENT'}"))
+        results.append((FAIL, f"roster line wrong or missing: {m.group(0) if m else 'ABSENT'} "
+                              f"(want {n_guarded}/{n_guarded})"))
 
     # a routine missing from the LIVE roster must be flagged
     victim = sorted(ground)[0]
@@ -284,6 +317,211 @@ def main():
                                   "and the legacy layout"))
         else:
             results.append((FAIL, f"the resolver missed a layout: found {found}"))
+
+    # ==============================================================================
+    # 2c. THE SECOND CLASS -- guarded routines outside the .md convention
+    # ==============================================================================
+    # A live cron task that does not follow the fleet's .md naming convention is
+    # still a routine, and it is still guarded: its schedule, its roster
+    # membership and its session binding are all checked. These cases exist so a
+    # change that quietly stops checking them FAILS the contract.
+    ext = load_externals()
+    if ext:
+        results.append((PASS, f"the ground truth guards {len(ext)} routine(s) outside the "
+                              f".md convention"))
+    else:
+        results.append((FAIL, "the ground truth has no guarded externals at all"))
+
+    def task_list(payload):
+        """The task list out of a `cron_read view=list` payload."""
+        if isinstance(payload, dict):
+            return payload.get("response", {}).get("tasks", [])
+        return payload
+
+    def task_id_for(tasks, name):
+        for t in task_list(tasks):
+            if t["cron_name"] == name:
+                return t["task_id"]
+        return None
+
+    # a guarded external with a WRONG live schedule is drift, like any routine
+    if ext:
+        ext_name = sorted(ext)[0]
+        tasks = build_tasks()
+        for t in task_list(tasks):
+            if t["cron_name"] == ext_name:
+                t["schedule"] = "17 3 * * *"
+        code, out = run_detector(tasks)
+        if f"DRIFT  {ext_name}" in out and code == 1:
+            results.append((PASS, f"a guarded external whose live schedule drifted IS "
+                                  f"reported ({ext_name})"))
+        else:
+            results.append((FAIL, f"a drifted guarded external was NOT reported (exit {code})"))
+
+    # a guarded external that is missing from the LIVE roster is a roster gap
+    if ext:
+        ext_name = sorted(ext)[0]
+        code, out = run_detector(build_tasks(drop=(ext_name,)))
+        if "ROSTER" in out and f"in the ground truth but not live: {ext_name}" in out:
+            results.append((PASS, f"a guarded external missing from the live roster is "
+                                  f"flagged ({ext_name})"))
+        else:
+            results.append((FAIL, f"a missing guarded external was NOT flagged (exit {code})"))
+
+    # A DELIBERATE fixed binding is not a reuse violation. This is the case that
+    # would cry wolf every single night if the ground truth could not record it.
+    fixed = {n: v for n, v in ext.items() if v.get("fixed_conversation")}
+    if fixed:
+        fname = sorted(fixed)[0]
+        tasks = build_tasks()
+        tid = task_id_for(tasks, fname)
+        want_sid = fixed[fname].get("session_id")
+        # two runs on the SAME (deliberately bound) conversation
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                         encoding="utf-8") as fh:
+            fh.write(f"{tid} {want_sid} 1793912400000\n")
+            fh.write(f"{tid} {want_sid} 1793941200000\n")
+            same_path = fh.name
+        code, out = run_detector(build_tasks(), same_path)
+        if f"CONV-REUSE LIVE {fname}" not in out and code == 0:
+            results.append((PASS, f"a deliberately bound conversation is NOT reported as "
+                                  f"reuse ({fname})"))
+        else:
+            results.append((FAIL, f"a deliberate fixed binding was reported as reuse "
+                                  f"(exit {code})"))
+        # but a run on a DIFFERENT conversation is a real finding
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                         encoding="utf-8") as fh:
+            fh.write(f"{tid} {want_sid} 1793912400000\n")
+            fh.write(f"{tid} 777000999888 1793941200000\n")
+            moved_path = fh.name
+        code, out = run_detector(build_tasks(), moved_path)
+        if "CONV-BINDING" in out and code == 1:
+            results.append((PASS, f"a run on a conversation OTHER than the recorded one IS "
+                                  f"reported ({fname})"))
+        else:
+            results.append((FAIL, f"a moved conversation binding was NOT reported (exit {code})"))
+
+    # a routine whose BINDING moved (live session id != the recorded one)
+    if fixed:
+        fname = sorted(fixed)[0]
+        tasks = build_tasks()
+        for t in task_list(tasks):
+            if t["cron_name"] == fname:
+                t["session"] = {"mode": "sessionId", "session_id": "111222333444"}
+        code, out = run_detector(tasks)
+        if "SESSION-BINDING" in out and code == 1:
+            results.append((PASS, f"a guarded external whose recorded binding moved IS "
+                                  f"reported ({fname})"))
+        else:
+            results.append((FAIL, f"a moved binding was NOT reported (exit {code})"))
+
+    # a TEMPORARY external that retired AND went away must NOT become a
+    # permanent MISSING finding -- that would be a false alarm every night
+    temp = {n: v for n, v in ext.items() if v.get("expires")}
+    if temp:
+        tname = sorted(temp)[0]
+        after = 1797440400000 // 1000      # 2026-12-16 12:00 ET, past its expiry
+        code, out = run_detector(build_tasks(drop=(tname,)), now=after)
+        if f"MISSING  {tname}" not in out and "ROSTER" not in out and code == 0:
+            results.append((PASS, f"a retired guarded external that deleted itself is NOT "
+                                  f"a permanent gap ({tname})"))
+        else:
+            results.append((FAIL, f"a retired guarded external became a permanent gap "
+                                  f"(exit {code}): {out[:200]}"))
+        # while it is still in scope, its absence IS a gap
+        code, out = run_detector(build_tasks(drop=(tname,)), now=NOW)
+        if f"MISSING  {tname}" in out:
+            results.append((PASS, f"a guarded external missing while still in scope IS "
+                                  f"reported ({tname})"))
+        else:
+            results.append((FAIL, f"an in-scope missing guarded external was NOT reported "
+                                  f"(exit {code})"))
+
+    # The guarded externals' own run history is fetched over the MCP bridge,
+    # because they are not in the agent's hand-written run table. A STUB bridge
+    # on PATH proves the fetch path really works -- and that a deliberately bound
+    # conversation, seen through real fetched runs, is NOT a reuse finding.
+    stub_dir = Path(tempfile.mkdtemp(prefix="stub-bridge-"))
+    stub = stub_dir / "mcp_invoke"
+    FIXED_SID = "464468731576497"
+    stub.write_text(STUB_BRIDGE, encoding="utf-8")
+    stub.chmod(0o755)
+    os.environ.pop("STUB_STRAY", None)
+    env_path = f"{stub_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+    old_path = os.environ.get("PATH", "")
+    os.environ["PATH"] = env_path
+    try:
+        code, out = run_detector(build_tasks(), extra=())
+        fetched = "run(s) fetched from the bridge" in out
+        no_reuse = "CONV-REUSE LIVE archive-flip-monitor-daily" not in out
+        if fetched and no_reuse and code == 0:
+            results.append((PASS, "the guarded externals' run history is fetched over the "
+                                  "bridge, and a deliberate fixed binding read from real "
+                                  "runs is NOT a reuse finding"))
+        else:
+            results.append((FAIL, f"the bridge fetch path does not hold (fetched={fetched} "
+                                  f"no_reuse={no_reuse} exit={code}): {out[-400:]}"))
+        # a fetched run on a DIFFERENT conversation IS a finding
+        stub.write_text(STUB_BRIDGE, encoding="utf-8")
+        stub.chmod(0o755)
+        os.environ["STUB_STRAY"] = "1"
+        code, out = run_detector(build_tasks(), extra=())
+        if "CONV-BINDING" in out and code == 1:
+            results.append((PASS, "a FETCHED run on a conversation other than the recorded "
+                                  "one IS a finding"))
+        else:
+            results.append((FAIL, f"a fetched run on another conversation was NOT reported "
+                                  f"(exit {code}): {out[-400:]}"))
+        # a bridge that returns nothing usable must NOT become a clean bill of health
+        os.environ.pop("STUB_STRAY", None)
+        stub.write_text("#!/bin/sh\necho 'not json at all'\n", encoding="utf-8")
+        stub.chmod(0o755)
+        code, out = run_detector(build_tasks(), extra=())
+        if "NOT CHECKED" in out and code == 0:
+            results.append((PASS, "a bridge that returns nothing usable is reported as "
+                                  "NOT CHECKED, never as clean"))
+        else:
+            results.append((FAIL, f"an unusable bridge was not reported as NOT CHECKED "
+                                  f"(exit {code}): {out[-300:]}"))
+    finally:
+        os.environ["PATH"] = old_path
+
+    # ==============================================================================
+    # 2d. THE CRON PARSER -- a DOM+MONTH-pinned schedule must fire on ITS days
+    # ==============================================================================
+    # The old parser expanded dow `*` to EIGHT values (0..7 with 7 folded back to a
+    # duplicate 0), so `dow_star` was never true and a DOM-pinned schedule matched
+    # every day of the month: `30 10 14,15 12 *` counted 10 fires where the truth
+    # was 2. The fix must not move the 29 routines that do not use that shape.
+    spec_pin = sd.parse_cron("30 10 14,15 12 *")
+    if spec_pin and spec_pin["dows"] == list(range(0, 7)):
+        results.append((PASS, "a `*` day-of-week expands to exactly 7 days, with no "
+                              "duplicate Sunday"))
+    else:
+        results.append((FAIL, f"the dow expansion is wrong: "
+                              f"{spec_pin and spec_pin['dows']}"))
+    n_fires = sd.cron_fires_between(spec_pin, 1796878800000, 1798693200000)
+    if n_fires == 2:
+        results.append((PASS, "a DOM+MONTH-pinned schedule fires on exactly its 2 days "
+                              "(Dec 14 and 15), not every day of the month"))
+    else:
+        results.append((FAIL, f"a DOM+MONTH-pinned schedule fired {n_fires} times where "
+                              f"the truth is 2"))
+    # no fleet routine uses that shape, so their windows must be untouched
+    shaped = [n for n, v in ground.items() if v["schedule"].split()[2] != "*"]
+    if not shaped:
+        results.append((PASS, "no fleet routine uses a DOM-pinned schedule, so the parser "
+                              "fix cannot move their windows"))
+    else:
+        results.append((FAIL, f"these fleet routines use a DOM-pinned schedule: {shaped}"))
+    # and the weekday/daily shapes still resolve to the same day sets
+    if sd.parse_cron("30 8 * * 1-5")["dows"] == [1, 2, 3, 4, 5] and \
+            sd.parse_cron("0 2 * * 0")["dows"] == [0] and \
+            sd.parse_cron("5 4 * * *")["dows"] == list(range(0, 7)):
+        results.append((PASS, "the weekday, weekly and daily day-of-week shapes are unchanged"))
+    else:
+        results.append((FAIL, "a day-of-week shape changed under the parser fix"))
 
     # ==============================================================================
     # 3. THE SPEC-DRIFT CHECK -- repo vs live, unreachable, and liveness

@@ -220,7 +220,11 @@ Exit codes: `0` = no drift and no conversation findings, `1` = findings, `2` = i
 
 **Read the prefixes, not just the exit code.** `DRIFT` is schedule drift (repairable),
 `SESSION-MODE` is a conversation-binding violation (report only), `CONV-REUSE` is a
-reused conversation (report only, after confirming it — see STEP 2b).
+reused conversation (report only, after confirming it — see STEP 2b). `SESSION-BINDING` and
+`CONV-BINDING` are the same two faults for a routine that is deliberately bound to one
+conversation (report only). `FIXED-CONVERSATION` is a VERIFICATION, not a finding — a
+routine that is bound on purpose, confirmed to still use the conversation the ground truth
+records. Report it as a fact, never as a fault.
 
 **The script may need the list envelope unwrapped.** It accepts the raw response object, a
 bare list of tasks, or the tool-result chunk file. If it exits 2, print the file's first 400
@@ -243,7 +247,10 @@ prove this — the platform prunes old conversations (measured 2026-11-02: 86 co
 survived for hundreds of fires).
 
 Call it ONCE for EVERY routine in the list, taking the task_ids from the saved
-`cron_read` list JSON (STEP 1) — never retype one from this prompt:
+`cron_read` list JSON (STEP 1) — never retype one from this prompt. The list is EVERY
+routine in the ground truth, including the ones that do not end in `.md` (see STEP 2b.5):
+they are guarded too, and a routine whose run history nobody collected is a routine whose
+conversation hygiene was never checked.
 
 ```
 mcp_invoke  tool_name=cron_read  arguments={"view":"runs","task_id":"<task_id>"}
@@ -257,6 +264,26 @@ Then write ONE line per run into `/workspace/guard/runs.txt`:
 
 Three values per line, copied VERBATIM from the tool output — no prose, no commas, one
 run per line. Skip a routine whose call failed; never invent a line.
+
+**2b.5 — the SECOND class of guarded routine.** Most routines are the fleet's
+`.md` routines. A few live cron tasks are guarded WITHOUT following that convention: they
+have no `.md` prompt copy in this repo (their prompt lives in the outputs repo, or only in
+the scheduler), so the `.md` roster alone would not cover them. The ground truth lists
+them separately, under `guarded_externals`.
+
+They are checked by the SAME checks — schedule drift, roster completeness, session mode —
+and their run history is collected by the SAME `view=runs` call as everyone else's. Two
+things differ, and the detector tells you which case you are in:
+
+- A routine bound to ONE conversation ON PURPOSE (the ground truth records it) is NOT a
+  reuse violation. It is reported as `FIXED-CONVERSATION`, which is a verification, not a
+  finding. Never report it as a fault.
+- A temporary routine that has passed its expiry date and deleted itself is NOT a missing
+  routine. The detector drops it from the roster, so there is no gap to report.
+
+Report a `SESSION-BINDING` line (the routine is bound to a DIFFERENT conversation than
+the ground truth records) and a `CONV-BINDING` line (a run used a conversation other than
+the recorded one) as real findings — same as a `CONV-REUSE` line, and on the same terms.
 
 **2b.3 — run the detector with the table.**
 
@@ -402,6 +429,8 @@ how the #14 gap stayed invisible for a cycle.
   drift: 0
   conversation guard: OK — <routines checked> routines, <fires> recent runs, all created a new conversation
   ```
+  Add ONE line per `FIXED-CONVERSATION` the detector printed: a routine deliberately bound to one
+  conversation is VERIFIED, not a fault, so it is reported as a fact and never as a violation.
   `<n>` is the count the detector printed (`checked N routines against the ground truth`) — never a
   hardcoded fleet size, which goes stale whenever a routine is added, removed or recreated.
   The roster line comes from the detector's `roster: ...` line, and its two numbers MUST be
@@ -415,6 +444,7 @@ how the #14 gap stayed invisible for a cycle.
   conversation guard: <n> routine(s) are NOT creating a new conversation
   <name>: mode='<live>' expected 'new' (task_id <id>)
   <name>: conversation <session_id> used by 2 runs (scheduled <ts1> and <ts2>) — REUSE CONFIRMED
+  <name>: bound to conversation <live_id>, but the ground truth records <recorded_id> (task_id <id>)
   ```
   Name the routine, the task_id, and the session_id. Say what it means in one clause:
   every run of that routine lands in the same thread instead of a fresh one.
