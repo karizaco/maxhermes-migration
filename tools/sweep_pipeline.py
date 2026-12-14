@@ -1454,6 +1454,8 @@ def render_breadth_md(path: Path, breadth: dict, results: dict, live: dict,
         f"# Breadth & Regime — End-of-Day — {live.get('weekday') or '<!-- FILL: weekday -->'} "
         f"{live.get('date_long') or '<!-- FILL: date_long -->'} (cron #09, 18:30 ET)",
         "",
+        live.get("scan_line") or "",
+        "",
         f"Settled close of {cron_date}. Numbers below are computed from the **cron day's** settled tape "
         "(TradingView scanner post-close, `close` = the official 16:00 ET print). The screen metrics in "
         f"`daily-sweep.md` describe the **previous** session (shibui is T+1 = {t1_date}) and are not "
@@ -1630,6 +1632,8 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
         f"# Daily Screener Sweep — {live.get('weekday') or '<!-- FILL: weekday -->'} "
         f"{live.get('date_long') or '<!-- FILL: date_long -->'} (end-of-day, cron #09)",
         "",
+        live.get("scan_line") or "",
+        "",
         f"This run uses the **dual book**: the TRIGGER screens (4% breakout, EP9M, 10% gap, volume breakout) "
         f"run on **{cron_date}'s own settled bar**, while the multi-session CONTEXT screens (5-day "
         f"gainers/losers, 14-day velocity, the coil, the 252-session RS window) stay on shibui's newest "
@@ -1751,7 +1755,7 @@ def render_daily_sweep_md(path: Path, results: dict, breadth: dict, live: dict,
         lines += [
             "",
             "**The setup cohort in the FOCUS book** (a setup screen fired; least-run first): "
-            + ", ".join("`%s`%s" % (_sym, (" (%+.1f%% already moved)" % _am) if _am is not None else "")
+            + ", ".join("`%s`%s" % (_sym, (" (%+.1f%% already moved)" % _am2) if _am2 is not None else "")
                           for _am, _sym, _am2 in _setup)
             + ". These are the names the November audit found that still had move left; "
               "the momentum cohort of the same books gave the move back.",
