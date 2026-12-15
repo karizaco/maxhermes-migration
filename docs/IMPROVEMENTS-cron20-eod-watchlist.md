@@ -1170,3 +1170,57 @@ The derive stage's split rule was written for a reverse split and silently misfi
 split as a distribution — publishing a fictitious crash on a $11.8bn issuer. The discriminator
 between "the price fell" and "the share count changed" is not the SIGN of the gap; it is the
 RATIO between the split-adjusted and the raw prior close.
+
+---
+
+## 2026-12-15 — the venue stage must WAIT for the repair pass, and the wait is not optional
+
+The 2026-12-15 fire exposed an **ordering hazard between stage 2b (the mandatory repair
+re-pull) and stage 3 (the venue sweep)** that the published stage list does not guard.
+
+**What happened.** The repair re-pull finished AFTER the venue stage was launched. The venue
+stage read history_repaired.jsonl while the repair pass was still writing it, so the file did
+not exist yet and the sweep died on FileNotFoundError. The pipeline then carried on and
+**published a degenerate artifact**: build_eod_base.py and eod_derive.py both exited 0, the CSV
+had all 32 columns and 4,846 rows, and every derived column was empty - NO_HISTORY on
+**4,846 of 4,846 rows**, history_misses=4846, close_bar=0, range_bar=0, settle_confirmed=0,
+settle_unconfirmed=4754.
+
+**Why it is dangerous.** The failure is **shape-perfect**: a consumer reading by column
+position sees a normal file, and only the empty derived columns and the flag census expose it.
+Every stage reported success.
+
+**The rule.** The repair pass writes history_repaired.jsonl and the venue stage reads it, so
+the venue stage must be gated on the repair pass's **exit**, not on the settle loop's exit. The
+sequence is: settle probe -> repair re-pull -> **venue sweep** -> patch -> consolidated -> base
+-> derive. A run that chains the stages on a timer rather than on the predecessor's exit will
+reproduce this.
+
+**The re-run repaired it** (the artifact was rebuilt from the completed repair pass, re-gated
+34/34, and published): universe 4,846 rows; 4,755 settled closes; settle evidence **2,521
+CONFIRMED / 2,234 UNCONFIRMED / 91 NO_BAR**; the deepest probe round 13; the venue's settled
+4:00 PM ET auction print was the close of record on **4,698** rows with **57** falling back to
+the settled daily bar and **91** publishing no close.
+
+**Two other measurements worth keeping.**
+
+1. **The exchange's consolidated table had still not published the 2026-12-15 session row at
+   the fire hour - for the THIRD consecutive fire.** A direct probe of the exchange's own
+   historical table over a 7-day window returned rows only through **12/14**, and two full
+   pulls resolved **0 of 4,846** records. The artifact therefore shipped on the venue's settled
+   print and the close-basis string named it. The lag is consistent, not a one-off, and a run
+   must probe the table before believing a pull of it.
+2. **The probe hit its 12-round bound again**, with **726 symbols changed after pass 1** (715
+   bar moves, **0** venue moves across 12 rounds - the venue's settled print did not move once)
+   and the repair pass then moving **4,082 session bars** (1,135 closes, 2,947 volume-only, 11
+   bars that had not arrived at all). The numeric formatter's regression holds: **99,194 of
+   99,194** prior-session numeric strings re-format byte-for-byte, and today's 99,226 strings
+   carry 0 mismatches.
+
+**One disclosure the artifact carries that is worth re-reading.** **485 rows are flagged
+PRIOR_CLOSE_SUPERSEDED**: the prior session's published close for them is contradicted by the
+exchange's own record, so the change % is measured on the corroborated prior close and the
+2026-12-14 file cannot reproduce it. That is the 2026-11-23 NVDA rule firing at scale - and it
+means **the prior session's published file needs its own repair pass**, which today's artifact
+names but deliberately does not perform (a silently rewritten prior file is a different
+publication decision).
