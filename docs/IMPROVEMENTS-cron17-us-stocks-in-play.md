@@ -1151,3 +1151,59 @@ indistinguishable from a rule that reads it at the right moment, unless the valu
 **re-read** and the two are compared. The 15:50 board publishes the floor; the 17:10 routine
 publishes the settled figure; **neither one is wrong, and a reader who acts on the first without
 knowing the second is.**
+
+---
+
+## 2026-12-16 (open slot) - the 09:50 pull works when plain curl is 429, and Nasdaq's chart API is a free independent cross-check
+
+The 2026-12-16 09:50 fire was resumed by the platform at ~11:35 ET, about 1h45m late, and in the
+middle of that resume **Yahoo's chart API answered HTTP 429 to every plain call from the Cloud
+egress** - `curl` with and without a browser User-Agent, `query1` and `query2`, the
+cookie+crumb handshake (the crumb endpoint returned the literal body `Too Many Requests`) and the
+v7 spark endpoint. The fleet's usual fallback, the cookie+crumb handshake, was **refused**.
+
+**The engine's own client was not affected.** `tools/open_0950_pull.py`'s `YahooPuller` fetched
+**7,087 symbols in 44 s with `throttle_rounds = 0`**. The difference is the client, not the
+headers: the engine opens **one keep-alive HTTPS connection per worker** and sends
+`Connection: keep-alive` with no cookie and no crumb, and that egress shape is not throttled
+where a fresh connection per request is.
+
+**Rule: when plain curl is 429, do NOT conclude Yahoo is down - run the engine and read
+`stats.throttle_rounds`.** Hand-rolling a curl-based pull would have produced an empty board and
+a false "source unavailable" degradation row. The engine's throttle counter is the real
+availability signal.
+
+### The Nasdaq public chart API is a free, independent cross-check for the 09:50 reconstruction
+
+`https://api.nasdaq.com/api/quote/{SYM}/chart?assetclass=stocks|etf` returns **864 one-minute
+points** covering the prior close through now, including a `9:50 AM ET` point, and it needs **no
+key, no crumb and no quota** - one request per symbol, and no metered gateway pool.
+
+Measured on 2026-12-16 against the engine's Yahoo reconstruction: the 09:50 close agrees to
+**0.08pp on every index** (SPY, QQQ, IWM, DIA, XLK, SMH, SOXX, XBI, GLD) and to **0.35% on 21 of
+25 checked names**. Two outliers (TMC -1.6%, ABSI +2.7%) are thin names whose minute tape differs
+from the 5-minute close.
+
+It is a genuinely different vendor's tape, so it is the cross-check the contract wants when
+Yahoo's own numbers cannot be self-attested. Three traps:
+
+- the chart is **1-minute, not 5-minute** - compare its `9:50 AM ET` point to the **09:45-stamped
+  5-minute close** (the 09:50 bar closes at 09:55 and is a five-minute look-ahead);
+- there is **no volume series**: `volumeChart` duplicates the **price** array - do not read it as
+  volume, and this endpoint cannot supply the pace numerator;
+- the per-symbol `chart` endpoint takes **no date range**, so it serves the current session only.
+
+### A late-resumed open fire is a RECONSTRUCTION, and it still has to be published
+
+The 09:50 state is exactly reconstructible from the settled 5-minute bars, so a board whose
+conversation resumes hours late publishes the 09:50 numbers and discloses the lateness - the late
+part is the PUBLICATION, not the reconstruction. Two things the late run has to change:
+
+- the **gap verdict window stays 20 minutes** (it is a property of the 09:50 reconstruction, not
+  of the pull time), but the **pre-market leg** may be missing. Cron #92's 09:50 checkpoint was
+  published at **11:39 ET**, after the fire, so its rows are a LATE capture: use them for
+  CATALYSTS, never as the 09:50 tape, and say so in Source health;
+- the **live tape quoted in Market context carries its own timestamp** (12:10 ET on this board),
+  and the engine's G1 index gate compares the reconstruction against the live index **at pull
+  time** - hours after the window it describes - so its tolerance does far less work than on an
+  on-time run. Cross-check the index against the Nasdaq tape instead and publish that agreement.
