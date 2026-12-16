@@ -79,7 +79,7 @@ Default paths are hardcoded but overridable via `--output-dir` and `--audit-log`
 **Hong Kong (HKEX)** — Hong Kong Exchanges primary, top 60 by market cap.
 **Korea (KRX)** — Korea Exchange primary (includes KOSDAQ), top 60 by market cap.
 
-Each pass = two parallel `mcp__tradingview__screen_stocks` calls (up + down). **8 screener calls total, all parallel.**
+In the Cloud runtime each market is ONE scanner call - **4 screener calls total, all parallel** - and the ±2% screen is applied CLIENT-SIDE to the pull (see step 2, which carries the request body). The `mcp__tradingview__screen_stocks` names do not exist in that runtime.
 
 For each market (TSE / TWSE / HKEX / KRX), the call shape is identical:
 
@@ -268,34 +268,34 @@ artifact.
    never against `date +%F` at execution time: a delayed replay must still be judged against the
    session it was supposed to cover.
 
-2. **Pull the universes AND the index quotes** — 8 screener calls (4 markets × up/down) plus 4
+2. **Pull the universes AND the index quotes** — 4 screener calls (ONE per market, with NO `change` filter) plus 4
    index fetches, in parallel:
 
    ```bash
-   # --- 8 screener calls (unchanged shape) ---
-   # The UP and DOWN legs need DIFFERENT change filters. Re-sorting the gainer list
-   # ascending does NOT return losers -- it returns the same gainers, sorted the other
-   # way -- so a shared `change > 2` filter on both legs silently returns ZERO decliners
-   # and the brief loses every loser row. (Measured 2026-11-10: the up leg returned
-   # 216/79/17/105 rows and the down leg 28/15/6/8 -- with the old shared filter both
-   # legs returned the gainers only.)
+   # --- 4 screener calls: ONE per market, with NO `change` filter ---
+   # *** THE `change` FILTER MUST NOT BE IN THE BODY. *** Measured 2026-12-16: a body
+   # carrying {"left":"change","operation":"greater","right":2} returned the PREVIOUS
+   # session - every row and every index level matched the previous day's published
+   # artifact exactly (archive-compare stale: 29/29, 21/21, 30/30 and 27/27 rows
+   # unchanged, top-5 5/5 in all four markets) while Yahoo's per-ticker bars confirmed
+   # the closes were the PRIOR day. The identical body with the `change` filter REMOVED
+   # returned the just-closed session (archive-compare fresh, 0% unchanged in all four
+   # markets) and matched Yahoo on 16 of 19 anchors. The +/-2% screen is therefore
+   # applied CLIENT-SIDE below, on the unfiltered pull. Never re-add the `change` filter
+   # to save a sort - it costs a whole session of correctness.
    for M in japan taiwan hongkong korea; do
-     for D in desc asc; do
-       if [ "$D" = desc ]; then OP=greater; RIGHT=2;  SO=desc; else OP=less; RIGHT=-2; SO=asc; fi
-       curl -sS --max-time 30 -X POST "https://scanner.tradingview.com/$M/scan" \
-         -H "Content-Type: application/json" -H "User-Agent: Mozilla/5.0" \
-         -H "Origin: https://www.tradingview.com" -d '{
-           "filter":[{"left":"type","operation":"equal","right":"stock"},
-                      {"left":"change","operation":"'$OP'","right":'$RIGHT'},
-                     {"left":"market_cap_basic","operation":"greater","right":<local_cap_floor>},
-                     {"left":"close","operation":"greater","right":5}],
-           "options":{"lang":"en"},
-           "columns":["name","description","close","change","change_abs","volume",
-                      "market_cap_basic","exchange","currency","sector","type",
-                      "earnings_release_next_date","update_mode"],
-           "sort":{"sortBy":"change","sortOrder":"'$SO'"},
-           "range":[0,20000]}' -o "/workspace/_asia_${M}_${D}.json" &
-     done
+     curl -sS --max-time 30 -X POST "https://scanner.tradingview.com/$M/scan" \
+       -H "Content-Type: application/json" -H "User-Agent: Mozilla/5.0" \
+       -H "Origin: https://www.tradingview.com" -d '{
+         "filter":[{"left":"type","operation":"equal","right":"stock"},
+                    {"left":"market_cap_basic","operation":"greater","right":<local_cap_floor>},
+                    {"left":"close","operation":"greater","right":5}],
+         "options":{"lang":"en"},
+         "columns":["name","description","close","change","change_abs","volume",
+                    "market_cap_basic","exchange","currency","sector","type",
+                    "earnings_release_next_date","update_mode"],
+         "sort":{"sortBy":"change","sortOrder":"desc"},
+         "range":[0,20000]}' -o "/workspace/_asia_${M}.json" &
    done
    wait
 
@@ -331,37 +331,46 @@ artifact.
 
    **The `range` is now `[0,20000]` (the scanner's page cap) and the pull is ASSERTED, not
    hoped for.** It used to be a hardcoded `[0,600]`: on a violent session (a crash or a rally
-   in that market) more than 600 names clear the ±2% filter, the tail is silently cut, and
+   in that market) more than 600 names clear the ±2% screen, the tail is silently cut, and
    nothing reports it. `range` is a PAGE SIZE, and the completeness check is a SET test — see
-   the merge block below, which fails loudly instead of publishing a short mover list.
+   the check block below, which fails loudly instead of publishing a short mover list.
 
-   Merge the two directions into the per-country file that Test B reads:
+   Check the pull and apply the +/-2% screen CLIENT-SIDE (never in the scanner body):
 
    ```bash
    for M in japan taiwan hongkong korea; do
      python3 - "$M" <<'PY'
    import json, sys
-   M = sys.argv[1]; data = []; total = 0; expect = 0
-   for d in ("desc", "asc"):
-       j = json.load(open(f"/workspace/_asia_{M}_{d}.json"))
-       rows = j.get("data", []); tc = j.get("totalCount", 0)
-       # A TRUNCATED PULL IS A FAILED PULL. `range` is a page size: if the rows returned
-       # do not equal totalCount, the tail was silently cut (the two directions are DISJOINT
-       # - a name cannot be both >+2% and <-2% - so each direction is checked on its own).
-       if len(rows) != tc:
-           raise SystemExit(f"TRUNCATED PULL: {M} {d} returned {len(rows)} rows against "
-                            f"totalCount {tc} - re-pull with a wider range; refusing to "
-                            f"publish a short mover list")
-       expect += tc
-       data += rows
-   if len(data) != expect:
-       raise SystemExit(f"MERGED MISMATCH: {M} merged {len(data)} rows against {expect} "
-                        f"expected (the two directions must be disjoint)")
-   json.dump({"totalCount": expect, "data": data}, open(f"/workspace/_asia_{M}.json", "w"))
-   print(M, "merged rows:", len(data), "totalCount:", expect)
+   M = sys.argv[1]
+   j = json.load(open(f"/workspace/_asia_{M}.json"))
+   rows = j.get("data", []); tc = j.get("totalCount", 0)
+   # A TRUNCATED PULL IS A FAILED PULL. `range` is a page size: if the rows returned
+   # do not equal totalCount, the tail was silently cut.
+   if len(rows) != tc:
+       raise SystemExit(f"TRUNCATED PULL: {M} returned {len(rows)} rows against totalCount "
+                        f"{tc} - re-pull with a wider range; refusing to publish a short "
+                        f"mover list")
+   # The +/-2% screen lives HERE, not in the scanner body. The rows are sorted by change
+   # DESCENDING, so the gainers are at the head and the decliners at the tail.
+   up   = [r for r in rows if r["d"][3] >  2.0]
+   down = [r for r in rows if r["d"][3] < -2.0]
+   movers = len(up) + len(down)
+   json.dump({"totalCount": tc, "data": rows, "movers": movers,
+              "up": len(up), "down": len(down)},
+             open(f"/workspace/_asia_{M}.json", "w"))
+   print(M, "universe:", len(rows), "totalCount:", tc, "movers:", movers,
+         "up:", len(up), "down:", len(down))
    PY
    done
    ```
+
+   **Then PROVE the pull is the just-closed session, before publishing anything.** Run the
+   archive compare (Test B) against the previous artifact. A `stale` verdict on any market
+   means the pull is serving the PRIOR session - re-pull and publish nothing. A `fresh` verdict
+   is the independent proof that the rows are today's. See *Market-status detection - DATE
+   PROVENANCE* for the script. On 2026-12-16 this test is what caught the defect above: the
+   change-filtered pull came back `stale` on all four markets (100% of the previous artifact's
+   rows reproduced) and the unfiltered pull came back `fresh` on all four (0% reproduced).
 
 3. **Market-status detection (Tests A / B / C) — BEFORE composing anything.** See
    *Market-status detection — DATE PROVENANCE*. A market that comes back closed gets **no
@@ -1108,6 +1117,7 @@ prices as today's — which is exactly the 2026-11-03 failure.
 - Structured Asian earnings calendar — see earnings calendar section above; documented gap.
 
 ## Change history
+- **v1.9 - 2026-12-16.** The scanner's `change` filter was found to serve a **ONE-SESSION-STALE cache**: a body carrying `change > 2` / `change < -2` returned the previous session's rows and levels, reproducing the previous day's published artifact exactly (archive-compare `stale` on all four markets - 29/29, 21/21, 30/30 and 27/27 rows unchanged, top-5 5/5), while Yahoo's per-ticker bars confirmed the closes belonged to the PRIOR day. The identical body with the `change` filter **removed** returned the just-closed session (archive-compare `fresh`, 0% unchanged in all four) and matched Yahoo on 16 of 19 anchors - the three misses being precisely the Japanese regional-venue rows the JP regional rule discards. Step 2 now pulls **one call per market with no `change` filter** and applies the ±2% screen client-side, and the archive compare is stated as a PRE-PUBLISH gate rather than only a detector. Also measured on the same fire: Yahoo's index chart series returns a **null daily bar for the previous session** on all four index symbols, so one-session index changes must come from the bridge's `previous_close` plus same-day press, not from the chart's own bars.
 - **v1.8 - 2026-11-19.** The Hong Kong corporate-action (ex-date) artefact was promoted from an
   ad-hoc correction to a RULE with a machine gate. Measured on the 2026-11-19 fire: **two** Hong
   Kong rows in one session were fake crashes - `HKEX:6656` Sigenergy printed **-65.80%** against a

@@ -465,3 +465,83 @@ The etnet and Yahoo quotes disagree with the scanner by 20-60 percentage points 
 (Sigenergy: etnet +2.60%, scanner -65.80%). That is not a source conflict to be papered over — it
 is the signal. When a third-party quote disagrees with the scanner by that much on one Hong Kong
 name, check the ex-date before concluding anything about the company.
+
+
+## 2026-12-16 — the scanner's `change` filter served a ONE-SESSION-STALE cache
+
+Found on the 2026-12-16 06:30 ET fire (session 2026-12-16). The brief that shipped was correct,
+but only because the defect was caught before publishing. Every other routine that puts
+`change` into a scanner body has the same exposure.
+
+### 1. What the defect is
+
+The step-2 screener body filtered on `change` (`change > 2` / `change < -2`). Measured on
+the 2026-12-16 fire, that filtered body returned the **2026-12-15 session** — the previous day —
+for all four markets. The identical body with the `change` filter removed returned the
+just-closed 2026-12-16 session.
+
+The routine's own archive compare (Test B) settles it without any judgement call:
+
+| Market | change-filtered pull | unfiltered pull |
+|---|---|---|
+| Japan | `stale` — 29/29 rows unchanged, top-5 5/5 | `fresh` — 0/29 unchanged, top-5 0/5 |
+| Taiwan | `stale` — 21/21 rows unchanged, top-5 5/5 | `fresh` — 0/21 unchanged, top-5 0/5 |
+| Hong Kong | `stale` — 30/30 rows unchanged, top-5 5/5 | `fresh` — 0/30 unchanged, top-5 0/5 |
+| Korea | `stale` — 27/27 rows unchanged, top-5 5/5 | `fresh` — 0/27 unchanged, top-5 0/5 |
+
+100% of yesterday's published rows came back, unchanged, from a pull that was supposed to be
+today's. That is a **silent** failure: no error, no truncation warning, plausible-looking
+numbers.
+
+### 2. The independent confirmation
+
+Yahoo's per-ticker daily bars were pulled for 19 anchors across the four markets. Every
+change-filtered row that Yahoo could be compared against was the **prior** day's close and move
+(4004.T close 13,945 = 15 Dec; 2492.TW close 212.5 = 15 Dec; 064350.KS close 69,000 = 15 Dec),
+and every unfiltered row matched Yahoo's **2026-12-16** bar exactly (4004.T 14,075 +0.93%;
+2492.TW 219.00 +3.06%; 064350.KS 68,100 −1.30%; 12 of 19 matched on close **and** percentage).
+The three unfiltered anchors that did not match were precisely the Japanese regional-venue rows
+that the JP regional rule discards.
+
+### 3. A second stale-snapshot trap, in Yahoo's index series
+
+Yahoo's chart API returned a **null daily bar for 2026-12-15** on all four index symbols
+(^N225, ^TWII, ^HSI, ^KS11), while the same fetch was fine for 21 other sessions and for the
+per-ticker series. The one-session index change therefore cannot be read from the chart's own
+bars: it comes from the MCP bridge's `previous_close` (58,198.21 / 36,102.06 / 22,126.36 /
+5,010.04) cross-checked against same-day press closes. The five-session column
+(close[-1] vs close[-6], base 2026-12-09) is unaffected — the null bar still occupies its slot.
+
+### 4. The JP regional-print rule, re-confirmed at full strength
+
+All **21** regional Japanese rows diverged from their TSE line, including four that would have
+taken a top slot on the raw print: Niterra `NAG:5334` −21.83% against TSE +0.37%; Mitsubishi
+Heavy `SAPSE:7011` −22.68% against TSE +0.66%; 77 Bank `SAPSE:8341` −22.90% against TSE
+−1.02%; J. Front Retailing `NAG:3086` +19.27% against TSE −2.96%. The rule worked exactly as
+written; it is now recorded with the stronger 21-of-21 count.
+
+### 5. A gap in the Hong Kong universe, disclosed rather than hidden
+
+The two largest Hong Kong moves of the session — **GCL TECH (03800) −25.25%** (a regulatory
+probe disclosed by its A-share affiliates) and **WENGE AI (01956) +37.94%** — fall outside the
+routine's universe, because the floor is a local price of 5 (GCL TECH closed at HK$0.370 on
+HKD 747m of turnover) and a US$2bn market cap. The floor's stated rationale — that a price
+below 5 is "a sub-penny OTC ADR or a delisted shell" — is simply false for a Hong Kong penny
+stock, so the gap is a real one and is now **disclosed in the brief** (a labelled note in the
+Hong Kong section, a Flags line, and a line in the chat reply) rather than left implicit.
+
+### What landed in the skill spec
+
+1. **Step 2 now pulls ONE call per market with no `change` filter** (4 calls, not 8) and the
+   ±2% screen is applied **client-side** to the unfiltered pull, which is sorted by change
+   descending so the gainers are at the head and the decliners at the tail.
+2. A prominent warning in the step-2 snippet itself, with the measured numbers, so the filter
+   cannot be re-added to "save a sort".
+3. The merge block became a **check block** that asserts rows == totalCount and then counts the
+   movers client-side, so the completeness assertion survives the change of pull shape.
+4. **The archive compare is now stated as a PRE-PUBLISH gate**, not only a detector: a `stale`
+   verdict on any market means "re-pull and publish nothing".
+5. A **v1.9 change-history entry** recording the defect, the evidence and the Yahoo null-bar
+   finding.
+6. The universe note now says one call per market in the Cloud runtime, and states that the
+   `mcp__tradingview__screen_stocks` names do not exist there.
