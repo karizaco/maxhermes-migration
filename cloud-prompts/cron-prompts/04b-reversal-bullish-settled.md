@@ -63,12 +63,12 @@ for U in \
   # for >17 minutes after a push, and a copy of the OLD script would publish the OLD stop
   # rule and the OLD artifact shape - the run would look clean and be wrong. The contents
   # API is authoritative and is NOT CDN-cached, so it is tried FIRST.
-  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v5' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[56]' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v5' "$S"; then
+if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[56]' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy carrying the current contract marker)"
   echo "no artifact; no push"
   exit 1
@@ -230,6 +230,19 @@ of [-0.24, +0.67], i.e. indistinguishable from zero):
 7. **ADR floor softened 3% → 2%** — the names that failed the 3% floor did BETTER than the
    passers (T+5 +0.68% vs +0.18%) and were stopped out far less often (44.8% vs 61.3%).
 
+**One more gate changed on 2026-12-17 (contract v6), and the VOLUME floor was re-tested.**
+
+8. **AT MOST 2 CONSECUTIVE DOWN CLOSES into the signal bar** (`drop_days <= 2`). Three down
+   closes in a row is a slide, not an exhaustion — the reversal bar has to turn AFTER a washout,
+   not inside one. Measured over 65 rebuilt sessions (2026-09-16 → 2026-12-16), scored on
+   Bonde's own stop rule: the names it removes average +0.27% at T+5 (CI [-0.71, +1.52]) against
+   +1.22% (CI [+0.10, +2.52]) for the names it keeps, and they are stopped out on day 1 68.0% of
+   the time against 49.0%. The artifact publishes `drop_days` on every row.
+
+   The **volume-conviction floor was re-tested the same way and did NOT change**: the names that
+   failed ONLY that floor average +0.07% at T+5 against +0.92% for the passers, so the floor
+   stays at `vol_vs_30d_avg_pct` >= 100. Full write-up:
+   `docs/IMPROVEMENTS-cron04-2026-12-17-volume-gate-and-down-closes.md`.
 The long-term-trend gate is UNCHANGED, and so is the tight body-low stop (scaling the stop
 to each stock's own volatility made returns worse). Full write-up:
 `docs/IMPROVEMENTS-cron04-reversal-bullish.md` and
@@ -371,7 +384,7 @@ exists, and why the push script must never be run with `git push … | head -3`.
 6. **If `mode: DEGRADED`, the artifact is not tradeable.** Say so plainly in the reply. Do not promote names from a degraded run.
 7. **Run `tools/reversal_bullish.py`.** Do not re-implement the gates by hand - the day-alignment assertion is what keeps the signal on the right day.
 8. **This slot publishes the SETTLED read, to its OWN file.** Read the bar at ~16:20-16:25 ET, cross-check the close against `market-recap get_quotes`, re-derive the candidate set from THIS read, publish the entry as the NEXT session open, and never touch `reversal-bullish-3_55.*`.
-9. **Gate the artifact before the push.** Run `tools/check_bonde_artifact.py` (fetch it at run time, same 3-URL ladder, marker `bonde-artifact-v5`) against `reversal-bullish-settled.md` and `reversal-bullish-settled.csv`, plus the reply file. A failing check means the artifact does not ship.
+9. **Gate the artifact before the push.** Run `tools/check_bonde_artifact.py` (fetch it at run time, same 3-URL ladder, marker `bonde-artifact-v6`) against `reversal-bullish-settled.md` and `reversal-bullish-settled.csv`, plus the reply file. A failing check means the artifact does not ship.
 
 ================================================================
 END OF CRON PROMPT

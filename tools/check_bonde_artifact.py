@@ -41,18 +41,23 @@ V4_CSV_VALUES = ["body_low", "body_stop_pct", "shadow_stop_pct", "body_stop_dege
 # green body (close >= open) and the published shadow test never tested direction at all.
 V5_CSV_COLS = ["body_dir"]
 V5_CSV_VALUES = ["body_dir"]
+# v6 (2026-12-17) publishes the CONSECUTIVE DOWN-CLOSE COUNT as a MEMBERSHIP rule: the
+# gate set now requires at most 2 down closes into the signal bar.
+V6_CSV_COLS = ["drop_days"]
+V6_CSV_VALUES = ["drop_days"]
 # The v5 GATE VALUES. The checker asserts every published candidate against them, so a
 # row that slipped past a gate in the script cannot ship in the artifact.
 GATE_VALUES = dict(dcr_min=0.60, body_ratio_max=0.30, adr_min=2.0,
-                   vol_conviction_min=100.0)
+                   vol_conviction_min=100.0, drop_days_max=2.0)
 STOP_CLASSES = {"STRUCTURAL", "BODY_LOW", "CAPPED", "NO_LEGAL_STOP",
                 "NOISE_BREACH"}          # NOISE_BREACH: legacy v3 vocabulary
 CAPITULATION_CLASSES = {"CAPITULATION", "LOW_VOLUME", "UNKNOWN"}
-CONTRACT_VERSION = "bonde-artifact-v5"
-# A v3/v4 artifact was produced under a DIFFERENT gate set. It must NOT pass a v5 gate:
-# the v5 gates (green body, volume conviction, ADR >= 2%) are the membership rules, so an
-# artifact built under the old rules can contain rows that v5 forbids. FAIL CLOSED.
-LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3", "bonde-artifact-v4"}
+CONTRACT_VERSION = "bonde-artifact-v6"
+# A v3/v4/v5 artifact was produced under a DIFFERENT gate set. It must NOT pass a v6 gate:
+# the v6 gates (green body, volume conviction, ADR >= 2%, <=2 down closes) are the
+# membership rules, so an artifact built under the old rules can contain rows that v6
+# forbids. FAIL CLOSED.
+LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3", "bonde-artifact-v4", "bonde-artifact-v5"}
 STOP_MAX_PCT = 2.5
 
 # display-label aliases for the markdown table headers
@@ -209,8 +214,9 @@ def check_md(path):
     elif any(v in raw for v in LEGACY_CONTRACT_VERSIONS):
         bad(f"the artifact carries a SUPERSEDED contract marker "
             f"({sorted(v for v in LEGACY_CONTRACT_VERSIONS if v in raw)[0]}) — it was produced "
-            f"under a DIFFERENT gate set than {CONTRACT_VERSION} (the v5 gates: green body, "
-            f"volume conviction, ADR >= 2%). Regenerate the artifact with the current script.")
+            f"under a DIFFERENT gate set than {CONTRACT_VERSION} (the v6 gates: green body, "
+            f"volume conviction, ADR >= 2%, at most 2 consecutive down closes). Regenerate the "
+            f"artifact with the current script.")
     else:
         bad(f"the artifact does NOT carry a known contract marker ({CONTRACT_VERSION}) — it was "
             f"produced by an older copy of tools/reversal_bullish.py (a stale CDN cache). "
@@ -306,7 +312,7 @@ def check_csv(path, md_rows, md_tickers, strict=False):
         rdr = csv.DictReader(fh)
         cols = rdr.fieldnames or []
         rows = list(rdr)
-    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else []) + (V5_CSV_COLS if strict else [])
+    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else []) + (V5_CSV_COLS if strict else []) + (V6_CSV_COLS if strict else [])
     values = REQUIRED_CSV_VALUES + (V4_CSV_VALUES if strict else []) + (V5_CSV_VALUES if strict else [])
     missing = [c for c in required if c not in cols]
     if missing:
@@ -449,12 +455,19 @@ def check_v5_gates(rows):
             bad(f"{t}: ADR {adr:.2f}% is below the v5 floor of {g['adr_min']}%")
         volp = num(r, "vol_vs_30d_avg_pct")
         if volp is None:
-            bad(f"{t}: vol_vs_30d_avg_pct is missing - the v5 volume floor cannot be verified")
+            bad(f"{t}: vol_vs_30d_avg_pct is missing - the volume floor cannot be verified")
         elif volp >= g["vol_conviction_min"]:
             ok(f"{t}: volume {volp:.1f}% of the 30-session mean >= {g['vol_conviction_min']}%")
         else:
-            bad(f"{t}: volume {volp:.1f}% of the 30-session mean is below the v5 "
+            bad(f"{t}: volume {volp:.1f}% of the 30-session mean is below the "
                 f"volume-conviction floor of {g['vol_conviction_min']}%")
+        dd = num(r, "drop_days")
+        if dd is None:
+            bad(f"{t}: drop_days is missing - the v6 down-closes gate cannot be verified")
+        elif dd <= g["drop_days_max"]:
+            ok(f"{t}: {dd:.0f} consecutive down closes <= {g['drop_days_max']:.0f}")
+        else:
+            bad(f"{t}: {dd:.0f} consecutive down closes is above the v6 limit of {g['drop_days_max']:.0f}")
         dcr = num(r, "dcr")
         if dcr is not None and dcr < g["dcr_min"]:
             bad(f"{t}: DCR {dcr:.4f} is below the gate value {g['dcr_min']}")

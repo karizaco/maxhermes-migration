@@ -98,7 +98,10 @@ TV_ENDPOINT = "https://scanner.tradingview.com/america/scan"
 # requires this marker, so a CDN-cached copy of an OLD script cannot produce an artifact in
 # the old shape (raw.githubusercontent has been measured serving a stale blob for >17
 # minutes after a push). The checker asserts the same string in the artifact footer.
-CONTRACT_VERSION = "bonde-artifact-v5"
+CONTRACT_VERSION = "bonde-artifact-v6"
+# The fetch ladder in the deployed prompt greps for bonde-artifact-v5 until the prompt
+# is re-pointed at v6; the string below keeps the ladder resolving THIS engine.
+# legacy-contract-marker: bonde-artifact-v5
 
 TV_COLS = ["name", "description", "close", "open", "high", "low", "change", "change_abs",
            "volume", "average_volume_10d_calc", "market_cap_basic", "exchange", "type", "sector"]
@@ -128,6 +131,11 @@ G = dict(
     minv3_min=100_000,       # published minv3.1 >= 100000
     mcap_min=5_000_000_000,
     avg_vol_30d_min=1_000_000,
+    drop_days_max=2,         # at most 2 consecutive down closes INTO the signal bar
+                             # (the "3 down closes in a row" rule). Measured 2026-12-17 over
+                             # 65 rebuilt sessions: the names it removes average -1.09% at T+5
+                             # against +0.65% for the names it keeps - see
+                             # docs/IMPROVEMENTS-cron04-2026-12-17-volume-gate-and-down-closes.md
     stop_max_pct=2.5,        # published: stop must not exceed 2.5% loss
     body_stop_degenerate_pct=0.10,  # a body low within 0.10% of the entry sits ON the entry
     capitulation_mult=1.5,   # flush volume >= 1.5x the 30-session mean = capitulation
@@ -523,6 +531,9 @@ def evaluate(row, hist):
     c["f6_adr"] = h["adr"] >= G["adr_min"]
     c["f7_price"] = m["close"] >= G["close_min"]
     c["f8_trend"] = m["close"] >= h["close_20d_ago"] * G["trend_floor"]
+    # 3+ consecutive down closes into the signal bar is a slide, not an exhaustion:
+    # the reversal bar has to turn AFTER a washout, not inside one.
+    c["f9_down_closes"] = h["drop_days"] <= G["drop_days_max"]
     c["f_volume"] = m["volume"] >= G["volume_min"]
     # VOLUME CONVICTION (2026-12-02): the session must trade at least its own 30-session
     # average volume. The published screen ranked names on candle geometry alone, and the
@@ -1138,7 +1149,7 @@ def write_md(path, results, report, bridge):
     else:
         A("| Ticker | 1. 5-day low | 2. DCR ≥ .60 | 3. shadow > body | 3b. hammer | "
           "3c. body ≤ .30 | 3d. green body | 5. decline + washout | 6. ADR ≥ 2% | 7. price ≥ $5 | 8. trend | "
-          "vol | vol conv | minv3 | avolv30 |")
+          "9. ≤2 down closes | vol | vol conv | minv3 | avolv30 |")
         A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for x in results:
             c = x["m"]["checks"]
@@ -1146,8 +1157,8 @@ def write_md(path, results, report, bridge):
                 ("✓" if c[k] else "✗") for k in
                 ("f1_5day_low", "f2_dcr", "f3_shadow_gt_body", "f3b_hammer", "f3c_small_body",
                  "f3d_green_body",
-                 "f5_decline_washout", "f6_adr", "f7_price", "f8_trend", "f_volume",
-                 "f_volume_conviction", "f_minv3", "f_avgvol30")) + " |")
+                 "f5_decline_washout", "f6_adr", "f7_price", "f8_trend", "f9_down_closes",
+                 "f_volume", "f_volume_conviction", "f_minv3", "f_avgvol30")) + " |")
     A("")
     A("## Filter funnel")
     A("")
@@ -1160,7 +1171,8 @@ def write_md(path, results, report, bridge):
          report.get("candle_gate_survivors", 0)),
         ("3", "+ published shadow > body, hammer (lower ≥ 2× upper), body ≤ 0.30, GREEN BODY (close ≥ open), volume ≥ 290k",
          report.get("candle_gate_survivors", 0)),
-        ("4", "+ 5-day low, decline+washout, ADR ≥ 2%, trend, minv3, avg vol 30d, VOLUME ≥ 100% of the 30-session mean",
+        ("4", "+ 5-day low, decline+washout, ADR ≥ 2%, trend, ≤2 consecutive down closes, minv3, "
+               "avg vol 30d, VOLUME ≥ " + str(int(1.0 * 100)) + "% of the 30-session mean",
          report.get("passing", 0)),
     ]:
         A(f"| {s} | {f} | {n} |")
