@@ -1656,3 +1656,101 @@ SKILL's meaning, not to the gate: one category, one place.
   integers. Derive it from the published row (§35).
 - Do NOT publish a floor-excluded name in the wider screen. It belongs in the watchlist or in the
   CSV only (§36).
+
+## 38. Round 5 (2026-12-17) — the 2026-12-16 fire: four changes to the spec, and what the run record hides
+
+**Evidence base.** The 2026-12-16 fire (session `474625481736336`, fire-date 2026-12-16) published
+`ntrt/2026-12-16.md` and `ntrt/2026-12-16.csv` to `karizaco/minimax-cloud-outputs` (commits
+`fd140dc` at 13:52:09Z and `8c433f3` at 14:16:55Z), passed the contract checker 18/18, and
+delivered 13 minutes before the open. The timing below is taken from the session record, the
+pull files' mtimes and the two push commits — not from the platform's run record.
+
+**The run record is not the run.** The platform's run record for this fire reads 09:45 → 09:47,
+which is a fixed UTC−4 rendering of 13:45Z → 13:47Z: December's fire is scheduled 08:45 ET
+(UTC−5), so the record is displayed an hour late, and it closes at the moment of the first
+substantive turn (the published pull, 13:47:36Z) rather than when the work ends (14:18Z). The
+real timeline is:
+
+| event | clock (ET) | evidence |
+|---|---|---|
+| fire, session created | 08:45:02 | session `created_at` = 1797428702076; `window_check.sh` printed `stall_min: 0` |
+| published pull | 08:47:36 | mtime of `scan_up.json` / `scan_dn.json` |
+| first push (brief + CSV) | 08:52:09 | commit `fd140dc` committer date 13:52:09Z |
+| idle wait for the delta pull | ~08:55 → 09:15 | background `sleep`, no work in flight |
+| delta pull | 09:15:36 | delta pull files |
+| second push (amendment) | 09:16:55 | commit `8c433f3` committer date 14:16:55Z |
+
+So the routine took ~32 minutes, of which **~20 were an idle wait** for a late delta pull, and
+the numbers the reader got were 30 minutes old. The pre-v6 pattern it replaced was worse — the
+2026-11-16 fire spent ~40 of its 47 minutes asleep waiting for a pinned clock and landed two
+minutes AFTER the open — but the v6/v7 run still slept, in a new place. That is section 39.
+
+## 39. The delta pull became an idle wait (the same defect, a new location)
+
+**Evidence.** The 2026-12-16 run finished its research and its first push at 08:52 ET, then
+held a background `sleep` until 09:15 ET to take a delta pull nearer the bell. §12 says to take
+it "as late as the push deadline allows", and §7 says the run never sleeps to a clock; the two
+rules collided and the run resolved them in favour of the wait. What the wait bought was a
+movement-flag set (HAFN −1.03 points out of the screen, PSA/PU +8.06 → −0.79 on 400 shares,
+HCAI +28.3 points) — useful, but the brief it amended carried numbers 30 minutes old, and the
+platform's run record had closed hours earlier.
+
+**Change (§12).** Holding the delta pull towards the bell is allowed only while the run still
+has real work in flight. If the only thing left is waiting, take the delta pull immediately and
+push. A delta pull taken at 09:00 with four minutes of work left is better than one taken at
+09:15 with none.
+
+## 40. The floor hid the day's two loudest names' drivers (v7 §10)
+
+**Evidence.** On 2026-12-16 the below-the-floor watchlist held **LIDR +114.8%** (a five-year
+Anduril Industries lidar agreement) and **OLB +72.1%** (a global PayPal partnership) — both
+bigger than the biggest gap in the actionable table (**ANNX −35.7%**). The run sourced both
+drivers during its research, and then §10's "no catalyst lookup for the watchlist" rule published
+them as `watchlist (not checked)`. The brief's two loudest names therefore arrived with no
+driver, while the catalysts sat in the run's own output.
+
+**Change (§10).** When a watchlist name's |gap| exceeds the actionable table's biggest, its
+driver MUST be sourced and published: the CSV's `catalyst` cell, the watchlist's Note column,
+and the TL;DR's third bullet. The floor is a liquidity filter, not an information filter.
+
+## 41. The tape's grounded rows were found and then ignored (v7 §11)
+
+**Evidence.** The 08:30 checkpoint carried **196 rows, 21 with a `why`, 9 with confidence above
+low** — and only three of those grounded rows (ANNX, LAES, HCAI) reached the artifact. The run
+spent searches re-deriving what the tape already carried. §11 already says to fetch the tape
+"before you search"; it did not say what to do with a row that already answers the name.
+
+**Change (§11).** A tape row with a dated driver IS the driver — do not spend a search
+re-confirming the issuer's own release. §14b gains the matching exemption (no second search
+when the driver is the primary announcement and is dated within 24 hours).
+
+## 42. "No catalyst confirmed" was searched twice and never at the issuer (v7 §14b)
+
+**Evidence.** **GYRE +16.3% on 274,029 shares (87.6% of ADV)** — the heaviest book on the
+actionable screen — was published with no driver after two generic searches; **LAR +4.0%** and
+**HAFN +3.3%** ended the same way. Neither company's IR page was ever opened, and an issuer's
+own release is the usual reason a real driver reads as "no catalyst found".
+
+**Change (§14b).** When a move of 10% or more still has no confirmed driver after the search
+and the second search, fetch the issuer's IR / news page once before giving up.
+
+## 43. The brief did not say how old its numbers were (v7 §1)
+
+**Evidence.** The 2026-12-16 banner stated the published pull (08:47 ET) and nothing else. The
+brief was delivered at 09:17 ET, so a reader had no way to know the gaps were 30 minutes old.
+
+**Change (§1).** The banner states the delivery clock as well — the pull clock FIRST, the
+delivery clock after it (the `PULL_CLOCK` check reads the FIRST clock in the banner as the
+published pull's). A delivery clock is never a delta clock: no `delta` within 40 characters
+before it.
+
+## 44. Do-not list (round 5)
+
+- Do NOT hold an idle wait for the delta pull. Work first, delta pull last, push (§39).
+- Do NOT publish the day's biggest mover as `watchlist (not checked)`. If the floor excluded it
+  and it out-gaps the actionable table, source and publish its driver (§40).
+- Do NOT re-search a name the tape already carries a dated driver for (§41).
+- Do NOT publish "no catalyst confirmed" for a 10%+ move without opening the issuer's IR page
+  once (§42).
+- Do NOT ship a brief whose banner states the pull clock but not the delivery clock (§43).
+

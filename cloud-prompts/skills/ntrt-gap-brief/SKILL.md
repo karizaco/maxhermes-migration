@@ -124,6 +124,19 @@ the RAW ratio, and the gate's bar is still the constant 4.8788%. What v6 adds:
 been public for 79 minutes — and spent **~40 of its 47 minutes asleep** waiting for a pinned
 clock. v6 fixes the first with §14 and the second with §7.
 
+**v7 = v6 + a delivery clock in the banner + the day's biggest mover keeps its driver + the
+delta pull never idles.** The section skeleton, the one-table rule, the CSV column contract and
+the four gate legs are **still unchanged** — the CSV carries the same 12 columns in the same
+order, `pct_of_adv` is still the RAW ratio, and the gate's bar is still the constant 4.8788%.
+The eighteen checks are unchanged too, so the contract checker (`NTRT_CONTRACT_CHECK_V4`) still
+passes as-is. What v7 adds:
+
+1. **The banner states the DELIVERY clock as well as the pull clock** (§1). A pull clock alone
+   does not tell the reader how old the numbers are.
+2. **The day's biggest mover keeps its driver even when the floor excludes it** (§10). The floor
+   is a liquidity filter; it must not also be an information filter.
+3. **The delta pull is never an idle wait** (§12) — the same defect §7 killed for the pull clock.
+
 ### 1. Section skeleton (fixed order)
 
 ```
@@ -153,6 +166,14 @@ clock. v6 fixes the first with §14 and the second with §7.
   the research pull's and never the wall clock. A second pull (the delta pull, §12) may be
   named in the banner as well; if you do, it must not be EARLIER than the published pull's
   clock, and the `PULL_CLOCK` check (§9) enforces both rules.
+
+  **The banner also states when the brief was DELIVERED.** A pull clock with no delivery clock
+  does not tell the reader how old the numbers are. Measured on the 2026-12-16 fire: the
+  numbers were pulled at 08:47 ET and the brief was delivered at 09:17 ET, so the reader was
+  reading 30-minute-old gaps with no way to know it. Publish **both** — the pull clock FIRST and
+  the delivery clock after it, because the `PULL_CLOCK` check (§9) reads the FIRST clock in the
+  banner as the published pull's. A delivery clock is never a delta clock: write it as
+  `Delivered 09:17 ET`, with no `delta` within 40 characters before it.
 - **`## TL;DR`** — **exactly 3 bullets**, each one line:
   1. What the tape is doing (the shape), with the name count.
   2. **The %ADV reality check** — how many names cleared the ADV bar (5% of the
@@ -633,6 +654,16 @@ bug as the REITs: a universe filter that silently deletes the biggest mover.)
   2026-11-09 SOC and ZURA rows: sourced while actionable, then re-homed here by the
   print-time cap, so they keep their sourced catalyst and the markdown says so). Never blank:
   a consumer must be able to tell "not found" from "not looked up".
+- **The day's biggest mover keeps its driver.** When the watchlist holds a name whose |gap| is
+  bigger than the biggest gap in the actionable table, that name is the day's most consequential
+  print — and it is published **with** its driver: source it (the tape first, §11), put the
+  driver in the CSV's `catalyst` cell, and name it in the watchlist's Note column and in the
+  TL;DR's third bullet. The floor is a liquidity filter; it must not also be an information
+  filter. Measured on the 2026-12-16 fire: **LIDR +114.8%** (a five-year Anduril lidar
+  agreement) and **OLB +72.1%** (a global PayPal partnership) were both bigger than anything in
+  the actionable table, and the floor rule published them as `watchlist (not checked)` — so the
+  brief's two loudest names arrived with no driver while the catalysts sat in the run's own
+  research.
 - The watchlist holds **at most 5 rows per direction**, and the checker enforces it: a
   watchlist that grows is a second screen.
 
@@ -732,7 +763,15 @@ completely** — there is **no** row with `conf != low` and no `why`. So:
   cell blank and flag the name.
 
 **Fetch it before you search.** It replaces a dozen `web_search` calls with one HTTP GET, and
-every catalyst it supplies already has its evidence behind it. A human-readable digest sits
+every catalyst it supplies already has its evidence behind it.
+
+**The tape is the FIRST catalyst source, not a fallback — and a tape row that already answers a
+name is not searched again.** When the tape carries a dated driver for a published name, that
+driver IS the driver: do not spend a `web_search` on the same name to confirm what the issuer's
+own release already says. Measured on the 2026-12-16 fire: the 08:30 tape carried 196 rows, 21
+with a `why` and 9 with confidence above low — and only **three** of those grounded rows
+reached the artifact, because the run searched for names the tape had already explained (ANNX,
+LAES, HCAI). A human-readable digest sits
 beside the tape as `{date}-{HHMM}.md` — read it first if you want the movers without parsing
 JSONL.
 
@@ -803,6 +842,14 @@ gapped at all when the screen was pulled (SUPN) was at −35% an hour later.
   bell — the movement a reader most needs to know about is the movement in the last few minutes
   before the open. If the run is already late, take it immediately after the write and **state
   the actual time in Flags** so the reader knows how much of the pre-open window it covers.
+- **Never IDLE for the delta pull.** Holding it towards the bell is allowed only while the run
+  still has real work to do (the reply file, a second contract check, the CSV). If the only thing
+  left is waiting, take the delta pull NOW and push: an idle wait is the same defect §7 killed
+  for the pull clock, and here it is worse — the platform's run record has already closed by that
+  point, so the wait buys the reader nothing and the brief it delivers carries older numbers.
+  Measured on the 2026-12-16 fire: the run held ~20 minutes for a 09:15 ET delta pull and
+  delivered a brief whose numbers were 30 minutes old, for a set of movement flags that four of
+  the published names did not need.
   On 2026-11-16 the run wrote quickly, so the delta pull landed at 09:30 ET and the flags it
   produced (TU +22.6% → +17.8%, ARCT +7.7% → +13.4%, IMC +11.0% → +4.8%) were still worth
   publishing.
@@ -866,6 +913,20 @@ Run **one more search**, differently worded and SHORT, whenever either is true:
 - the move is **≥ 10%** in absolute terms; or
 - the sourced driver cannot plausibly explain the size of the move (a capex decision, a product
   launch or an analyst note does not move a $16B telecom a fifth of its market cap).
+- **One exemption and one fallback.**
+  - **Exemption — no second search is needed** when the sourced driver IS the primary
+    announcement (a company press release, a regulatory decision, a filed 8-K or 6-K) dated
+    within the last 24 hours AND the move is what that announcement is about. The second search
+    exists to catch a driver that cannot explain the move, not to re-confirm the issuer's own
+    release.
+  - **Fallback — the issuer's own page.** When a move of 10% or more still has NO confirmed
+    driver after the search and the second search, fetch the issuer's IR / news page once
+    (`<company> investor relations press release`, or the newsroom URL on the screener's
+    `description`) before giving up. A press release the news index has not picked up is the
+    usual reason a real driver reads as "no catalyst found". Measured on the 2026-12-16 fire:
+    **GYRE** (+16.3%, 87.6% of ADV — the heaviest book on the actionable screen) and **LAR**
+    (+4.0%) were published with "no catalyst confirmed" after two generic searches each, and
+    neither company's IR page was ever opened.
 
 **What the second search looks like.** Short, entity-named, and carrying EVENT vocabulary —
 not the ticker, not a long quoted phrase:
