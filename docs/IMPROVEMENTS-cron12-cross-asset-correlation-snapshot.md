@@ -121,3 +121,96 @@ is tried first (authoritative, not CDN-cached), then jsDelivr, then raw — and 
 single-URL `curl` with no marker check is gone. An older helper does not write the two
 files at all, and an older renderer drops three sections instead of failing; either one
 must be recognised and rejected rather than used.
+
+## 2026-12-17 — the daily artifact is ~50% yesterday's file, and the 6-month window is the wrong instrument for a daily routine
+
+**Why this review happened.** User request, 2026-12-17: *"analyze how the routine run outputs differ day over day (last 15-20 days)… if the output is very similar every day, focus more on the trend change… if the routine says every day that GLD is negatively correlated to UUP that is a bit useless."*
+
+**Method.** All 23 published artifacts, 2026-11-13 → 2026-12-16, were parsed (front matter, the 8×8 matrix, the TL;DR, the whole file) and the matrices were independently recomputed from Yahoo 1y daily bars. **Validation:** the recomputed 127-session matrix at window end 2026-12-15 matches the published artifact to a **max absolute difference of 0.0049** across all 28 pairs, so the measurements below describe the artifact that is actually published.
+
+### Finding 1 — the output barely changes, and half of it is literally yesterday's file
+
+| Measure (23 artifacts, 22 day-over-day transitions) | Value |
+|---|---|
+| Artifact lines byte-identical to the previous day's file | **40–64%** (mean ~50%) |
+| Published matrix movement, mean abs Δ per pair per day | **0.0083** (median 0.0040, p90 0.0226) |
+| Pairs moving more than 0.02 in a day | **12%** |
+| Pairs whose magnitude band (`🟥🟧🟨🟩🟦`) ever changed in 23 days | **7 of 28** |
+| Pairs effectively frozen (total range ≤ 0.05 across 23 days) | **8 of 28** |
+| Days the headline `regime_shift: no` flag would have fired | **0 of 23** (max pair move 0.0336–0.1352 vs a 0.20 threshold) |
+
+The frozen eight are exactly the "obvious" ones: SPY–QQQ (+0.93 → +0.94), QQQ–EEM, SPY–IWM, SPY–^VIX, IWM–EEM, QQQ–^VIX, QQQ–IWM, SPY–EEM. **The artifact's most prominent field has carried zero information for a month.**
+
+### Finding 2 — the TL;DR varies in wording but repeats in content
+
+Consecutive-day TL;DR similarity averages 0.27, so the prose *looks* fresh. The repeated-sentence scan shows it is not: *"the risk-off plumbing is intact: SPY–^VIX -0.9x"* (3 days), *"GLD–UUP -0.45 shows gold still leaning against the dollar"* (2 days), *"no regime shift — the largest week-over-week pair move is 0.0x"* (3 days). The one machine-derived line, `signal_line`, has carried the clause *"bonds are effectively uncorrelated with equities…"* on **17 consecutive days**.
+
+### Finding 3 — what DID move is clean, and it is exactly two dimensions
+
+Every pair that drifted ≥ 0.10 across the 23 days involves **TLT (7 pairs) or UUP (6 pairs)** — none other:
+
+| TLT pairs | UUP pairs |
+|---|---|
+| SPY–TLT +0.24 → -0.02 · IWM–TLT +0.42 → +0.15 · QQQ–TLT +0.11 → -0.09 | SPY–UUP -0.28 → -0.14 · UUP–EEM -0.23 → -0.07 · UUP–^VIX +0.28 → +0.16 |
+| TLT–EEM +0.18 → -0.03 · TLT–GLD +0.26 → +0.10 · TLT–^VIX -0.16 → +0.03 | QQQ–UUP -0.18 → -0.04 · IWM–UUP -0.31 → -0.18 · GLD–UUP -0.56 → -0.46 |
+| TLT–UUP -0.33 → -0.22 | |
+
+The month was about **bonds and the dollar**; the equity block, gold and vol were static. That is a publishable story — and it is buried under 28 rows of matrix and a TL;DR that re-states the static facts.
+
+### Finding 4 — the 6-month window is a LAGGING ECHO that has been contradicting the recent regime
+
+Recomputing the same matrix over **20 sessions** instead of 127:
+
+| Day-over-day movement of the matrix | 127 sessions (published) | 20 sessions |
+|---|---|---|
+| mean abs Δ per pair | 0.0083 | **0.0326** (3.9×) |
+| median abs Δ | 0.0040 | **0.0137** (3.4×) |
+| p90 abs Δ | 0.0226 | **0.0782** (3.5×) |
+| pairs moving > 0.02 | 12% | **43%** |
+| max abs Δ | 0.0722 | 0.4492 (6.2×) |
+
+The published matrix is not noise — it moves in the **same direction** as the 20-session truth on **70%** of day-over-day moves — it is a *smoothed echo* that lags by weeks. The consequence is a material error in the artifact's headline:
+
+- On **13 of the last 20 window ends** the published hedge verdict **disagreed** with the 20-session truth, and on **10 of the last 12**.
+- Latest: published **SPY–TLT -0.02** says *"bonds neither hedge nor amplify a growth selloff"*; the last 20 sessions say **-0.44** — bonds *are* a hedge right now.
+- **18 of 28 pairs** sit in a different magnitude band between the two views; 9 of 28 differ by more than 0.25.
+
+So the routine can be perfectly computed and still be materially wrong about the current regime. That is the finding that matters most.
+
+### Finding 5 — the user's own hypothesis (IWM vs QQQ): no signal exists, and that is worth publishing
+
+Alignment gap (mean correlation to SPY/EEM/GLD, IWM minus QQQ): **-0.077 → -0.070** over 13 days at 6 months; **-0.047 → -0.050** at 20 sessions. Flat in both views. **There is no small-cap-vs-growth rotation signal in the correlation structure right now** — the artifact should say so explicitly rather than leave the reader to infer it from a static matrix.
+
+The small-cap story that *is* real: **IWM–TLT +0.15 at 6 months vs -0.38 at 20 sessions** — small caps have unlinked from rates in the recent tape.
+
+### Finding 6 — dispersion: the trend the matrix hides
+
+Average |corr| to the other seven proxies, 20-session window, last six sessions: **TLT 0.25 → 0.38** (rising — bonds are re-entering the complex; invisible in the current artifact), UUP 0.12–0.16 (lowest), QQQ/SPY/EEM 0.71–0.73, IWM 0.64–0.67, GLD 0.43–0.54.
+
+## Recommendations
+
+Ordered by value per unit of work. **R1–R4 are the core; R5–R7 are formatting and cadence.**
+
+**R1 — Publish a regime matrix (20 sessions) next to the structural one (127 sessions).**
+The headline becomes the 20-session matrix; the 127-session matrix stays as the structural anchor. Implementation: one extra `corr()` pass inside the helper's own DuckDB SQL over the last 20 common sessions (same aligned date set, so the VIX-session trap cannot recur), and a second matrix block plus a *"structural vs regime"* comparison table in the renderer. No extra Yahoo calls — the series are already fetched.
+
+**R2 — Make a CHANGE LEDGER the headline, with a MEASURED threshold.**
+Publish per-pair movement since the previous snapshot. The raw 20-session matrix is jumpy, so use a **3-day median** of the daily readings: measured daily movement distribution becomes median **0.0061** (from 0.0188), p90 **0.0644**, p95 0.1111. Recommend flagging a pair when its smoothed 20-session correlation moves **≥ 0.06** (the measured p90) and publishing that distribution in the artifact.
+**Do not reuse the 0.20 regime-shift threshold** — it was calibrated on the 6-month matrix, and a threshold never ports across a metric change. Measured behaviour at 0.06: **0–15 pairs flagged per day, median 1** — most days would legitimately read *"no material change"*, which is the honest answer and never appears in the current product.
+
+**R3 — Derive the TL;DR from the ledger instead of writing it by hand.**
+The renderer already computes `signal_line` from the same numbers the tables use; extend it to lead with **what moved** (top 3 moved pairs, direction, magnitude) and keep the level facts to one line. Hand-written prose is what let the artifact re-state `GLD–UUP` for three weeks while `SPY–TLT` walked from +0.24 to -0.02.
+
+**R4 — Add a one-line "known and unchanged" block.**
+Name the stable pairs and their last movement (SPY–QQQ, SPY–^VIX, GLD–UUP, the equity block) with their last change, so the reader is told once what does *not* need a daily read — directly answering the complaint that "GLD is negatively correlated to UUP" every day is useless.
+
+**R5 — Publish a dispersion / leadership section.**
+Each proxy's average |corr| to the other seven (20-session) plus the IWM-vs-QQQ alignment gap, **published even when flat** — *"no small-cap rotation signal"* is a result.
+
+**R6 — Cut the duplication.** The 8×8 matrix, the 28-pair flat heatmap and the Highlights section overlap; the heatmap is the largest block and the most redundant. Drop it from the daily artifact (keep it in a weekly full edition).
+
+**R7 — Resolve the cadence/product mismatch.** The skill is titled a *weekly* correlation matrix while the cron fires Mon–Fri, producing five publishes a week of a weekly product. Either a weekly full publish plus daily change-ledgers, or keep the daily cadence and make the change-ledger the product. Recommend: **daily ledger + weekly full matrix**.
+
+**R8 — Extend the contract.** Bump the marker to `cross-asset-v5`, extend `tools/check_cross_asset_artifact.py` to assert the regime matrix, the change ledger and the known-unchanged block are present, that the published threshold is the measured one (and is not 0.20), and that the TL;DR is derived rather than hand-written; keep all 24 current assertions; extend `tools/test_cross_asset_contract.py` with mutations proving the new clauses bite. **No `cron_update` is needed** — the procedure lives in the run-time-fetched SKILL and scripts, so the next fire picks it up.
+
+**Not changed by this review:** no script, no prompt, no schedule, no published artifact was modified. This section is the evidence for the changes above; implementing them is a separate, explicit decision.
