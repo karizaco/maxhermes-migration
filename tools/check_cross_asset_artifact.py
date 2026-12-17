@@ -53,20 +53,40 @@ import re
 import sys
 import urllib.request
 
-CONTRACT_VERSION = "cross-asset-v4"
+CONTRACT_VERSION = "cross-asset-v5"
 SHIFT_THRESHOLD = 0.20
+# The LEDGER's threshold is a DIFFERENT metric from the structural shift threshold:
+# it is measured on the smoothed SHORT-window movement, so it is not 0.20. The
+# checker refuses a ledger carrying the structural threshold - a threshold never
+# ports across a metric change - and refuses one outside the calibrated band.
+LEDGER_THRESHOLD_MIN = 0.04
+LEDGER_THRESHOLD_MAX = 0.10
+REGIME_SESSIONS = 20
 
 REQUIRED_SECTIONS = [
-    ("📊 Matrix", "the server-side returns matrix"),
-    ("🔎 Flat heatmap", "the flat ranked heatmap"),
-    ("🏆 Highlights", "the strongest and weakest pairs"),
+    ("🧭 Change ledger", "the headline - what moved since the last snapshot"),
+    ("🌡️ Regime matrix", "the short-window matrix that actually moves"),
+    ("🪨 Known & unchanged", "the pairs that did NOT move"),
+    ("📐 Dispersion & rotation", "which proxies lead the complex"),
+    ("🧊 Structural matrix", "the 6-month server-side returns matrix"),
+    ("🏆 Highlights", "the strongest and weakest pairs in the current regime"),
     ("🔁 Week-over-week delta", "the week-over-week comparison"),
-    ("📈 Performance", "the window's returns — the only place they appear"),
+    ("📈 Performance", "the window's returns - the only place they appear"),
     ("🧪 Effect of the excluded partial session",
      "the proof that excluding the in-progress bar changed no conclusion"),
     ("🩺 Source health", "the source-health table"),
     ("📎 Appendix — price-level correlations", "the price-level appendix"),
 ]
+
+
+def section_of(body, heading):
+    """The text of a '## ' section, up to the next '## ' heading."""
+    i = body.find(heading)
+    if i < 0:
+        return ""
+    rest = body[i + len(heading):]
+    j = rest.find(chr(10) + "## ")
+    return rest if j < 0 else rest[:j]
 
 COLOUR_BANDS = ["🟥", "🟧", "🟨", "🟩", "🟦"]
 
@@ -338,6 +358,99 @@ def main():
     else:
         ok(f"all {len(REQUIRED_SECTIONS)} required sections present")
 
+    # ---- the regime view (R1) and the change ledger (R2)
+    rsess = fm.get("regime_sessions")
+    if rsess == str(REGIME_SESSIONS):
+        ok(f"regime_sessions {REGIME_SESSIONS}")
+    else:
+        bad(f"regime_sessions is {rsess!r}, expected {REGIME_SESSIONS} - the regime "
+            f"view is the short window that actually moves; the 6-month matrix alone "
+            f"carried no signal")
+
+    try:
+        lthr = float(fm.get("ledger_threshold", ""))
+    except Exception:
+        lthr = None
+    if lthr is None:
+        bad("the front matter carries no numeric ledger_threshold - the change ledger "
+            "must publish the threshold it used")
+    elif abs(lthr - SHIFT_THRESHOLD) < 1e-9:
+        bad(f"ledger_threshold is {lthr} - that is the STRUCTURAL 0.20 threshold, "
+            f"calibrated on the 6-month matrix. A threshold never ports across a metric "
+            f"change; the ledger's is measured on the smoothed short-window movement.")
+    elif not (LEDGER_THRESHOLD_MIN <= lthr <= LEDGER_THRESHOLD_MAX):
+        bad(f"ledger_threshold is {lthr}, outside the calibrated band "
+            f"[{LEDGER_THRESHOLD_MIN}, {LEDGER_THRESHOLD_MAX}] - recalibrate it on the "
+            f"measured distribution before publishing")
+    else:
+        ok(f"ledger_threshold {lthr} (measured on the smoothed short-window movement)")
+
+    try:
+        lmove = float(fm.get("ledger_max_move", ""))
+    except Exception:
+        lmove = None
+    if lmove is None:
+        bad("the front matter carries no numeric ledger_max_move")
+    else:
+        ok(f"ledger_max_move {lmove:.4f}")
+
+    try:
+        lflag = int(fm.get("ledger_flagged_pairs", ""))
+    except Exception:
+        lflag = None
+    if lflag is None:
+        bad("the front matter carries no ledger_flagged_pairs count")
+    else:
+        ok(f"ledger_flagged_pairs {lflag}")
+
+    # ---- FULL EDITION: the heatmap ships in the week's first fire only (R6)
+    full = (fm.get("full_edition") or "").lower()
+    has_heat = "🔎 Flat heatmap" in body
+    if full not in ("yes", "no"):
+        bad(f"front matter carries no full_edition flag (got {full!r}) - the artifact "
+            f"must state whether it is the week's full edition")
+    elif full == "yes" and not has_heat:
+        bad("full_edition: yes but the flat heatmap is missing - the full edition "
+            "publishes every pair")
+    elif full == "no" and has_heat:
+        bad("full_edition: no but the flat heatmap is present - the lean edition omits "
+            "the block that repeats both matrices")
+    else:
+        ok(f"full_edition {full} matches the sections present")
+
+    # ---- the TL;DR must be DERIVED from the ledger, not hand-written (R3)
+    tldr_text = section_of(body, "## 📌 TL;DR (derived from the change ledger)")
+    if not tldr_text:
+        bad("the TL;DR is not the derived one (expected the section title to say "
+            "'derived from the change ledger') - a hand-written summary is what "
+            "re-stated the same static facts for three weeks")
+    else:
+        ok("the TL;DR is the derived one")
+        led_text = section_of(body, "## 🧭 Change ledger")
+        flagged = []
+        for line in led_text.splitlines():
+            if line.startswith("| ") and "material" in line:
+                mm = re.match(r"\| [0-9.]+ \| \*\*([A-Z^]{1,6}[–—-][A-Z^]{1,6})\*\*", line)
+                if mm:
+                    flagged.append(mm.group(1))
+        if flagged and flagged[0] not in tldr_text:
+            bad(f"the derived TL;DR does not name the ledger's top flagged pair "
+                f"{flagged[0]} - the summary and the table disagree")
+        elif flagged:
+            ok(f"the derived TL;DR names the ledger's top flagged pair {flagged[0]}")
+        else:
+            ok("no pair was flagged, so the TL;DR has no top pair to name")
+
+    # ---- the dispersion table must carry every proxy (R5)
+    disp_text = section_of(body, "## 📐 Dispersion & rotation")
+    missing_proxies = [s for s in ("SPY", "QQQ", "IWM", "TLT", "GLD", "UUP", "EEM", "^VIX")
+                       if ("**" + s + "**") not in disp_text]
+    if missing_proxies:
+        bad(f"the dispersion section is missing {missing_proxies} - every proxy must "
+            f"carry its average correlation to the rest of the complex")
+    else:
+        ok("the dispersion section carries all eight proxies")
+
     # ---- colour bands
     absent = [b for b in COLOUR_BANDS if b not in body]
     if absent:
@@ -375,6 +488,15 @@ def main():
         else:
             bad(f"signal_line does not carry the {SHIFT_THRESHOLD:.2f} regime-shift "
                 f"threshold")
+        if lmove is not None and f"{lmove:.4f}" in sig:
+            ok("signal_line carries the ledger's largest move")
+        elif lmove is not None:
+            bad(f"signal_line does not carry the ledger's largest move {lmove:.4f} - "
+                f"the CHANGE is the headline, not the level")
+        if lthr is not None and f"{lthr:.2f}" in sig:
+            ok("signal_line carries the ledger threshold")
+        elif lthr is not None:
+            bad(f"signal_line does not carry the ledger threshold {lthr:.2f}")
         if re.search(r"[A-Z\^]{1,6}[–—-][A-Z\^]{1,6}", sig):
             ok("signal_line names a pair")
         else:
@@ -433,6 +555,16 @@ def main():
                             f"{SHIFT_THRESHOLD:.2f} regime-shift threshold")
                     else:
                         ok("the reply's first Signal line carries the shift threshold")
+                    if lmove is not None and f"{lmove:.4f}" not in line:
+                        bad(f"the reply's first Signal line does not carry the "
+                            f"ledger's largest move {lmove:.4f}")
+                    elif lmove is not None:
+                        ok("the reply's first Signal line carries the ledger's largest move")
+                    if lthr is not None and f"{lthr:.2f}" not in line:
+                        bad(f"the reply's first Signal line does not carry the ledger "
+                            f"threshold {lthr:.2f}")
+                    elif lthr is not None:
+                        ok("the reply's first Signal line carries the ledger threshold")
                     if "hedge" not in line.lower():
                         bad("the reply's first Signal line carries no hedge implication")
                     else:

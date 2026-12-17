@@ -177,9 +177,9 @@ The published matrix is not noise — it moves in the **same direction** as the 
 
 So the routine can be perfectly computed and still be materially wrong about the current regime. That is the finding that matters most.
 
-### Finding 5 — the user's own hypothesis (IWM vs QQQ): no signal exists, and that is worth publishing
+### Finding 5 — the small-cap rotation question, answered with a number
 
-Alignment gap (mean correlation to SPY/EEM/GLD, IWM minus QQQ): **-0.077 → -0.070** over 13 days at 6 months; **-0.047 → -0.050** at 20 sessions. Flat in both views. **There is no small-cap-vs-growth rotation signal in the correlation structure right now** — the artifact should say so explicitly rather than leave the reader to infer it from a static matrix.
+The request offered *"IWM getting stronger versus QQQ"* as an EXAMPLE of the trend-change framing that was wanted — not as a hypothesis of the reviewer's. Measured, for the record: alignment gap (mean correlation to SPY/EEM/GLD, IWM minus QQQ) is **-0.077 → -0.070** over 13 days at 6 months; **-0.047 → -0.050** at 20 sessions. Flat in both views. **There is no small-cap-vs-growth rotation signal in the correlation structure right now** — and because a flat separation is a result, the artifact should say so explicitly rather than leave the reader to infer it from a static matrix.
 
 The small-cap story that *is* real: **IWM–TLT +0.15 at 6 months vs -0.38 at 20 sessions** — small caps have unlinked from rates in the recent tape.
 
@@ -214,3 +214,70 @@ Each proxy's average |corr| to the other seven (20-session) plus the IWM-vs-QQQ 
 **R8 — Extend the contract.** Bump the marker to `cross-asset-v5`, extend `tools/check_cross_asset_artifact.py` to assert the regime matrix, the change ledger and the known-unchanged block are present, that the published threshold is the measured one (and is not 0.20), and that the TL;DR is derived rather than hand-written; keep all 24 current assertions; extend `tools/test_cross_asset_contract.py` with mutations proving the new clauses bite. **No `cron_update` is needed** — the procedure lives in the run-time-fetched SKILL and scripts, so the next fire picks it up.
 
 **Not changed by this review:** no script, no prompt, no schedule, no published artifact was modified. This section is the evidence for the changes above; implementing them is a separate, explicit decision.
+
+## 2026-12-17 — R1 to R6 IMPLEMENTED: the artifact now leads with what CHANGED
+
+**Scope:** cron #12 (`cross-asset-correlation-snapshot`), files `correlation_matrix.py`,
+`correlation_report.py`, `tools/check_cross_asset_artifact.py`,
+`tools/test_cross_asset_contract.py` and the skill spec. **No `cron_update` was needed** —
+the procedure is fetched at run time, so the next fire picks it up.
+
+### What changed
+
+| # | Change | Where |
+|---|---|---|
+| R1 | The **regime view**: five consecutive 20-session matrices (the same server-side DuckDB `corr()`), computed in ONE extra bridge call and written to `mats_regime.json` | `correlation_matrix.py` |
+| R2 | The **change ledger** becomes the headline: the day-over-day movement of the 3-day-median-smoothed 20-session correlation, with severity per pair, and a MEASURED threshold | `correlation_report.py` |
+| R3 | The **TL;DR is derived** from the ledger, never hand-written | `correlation_report.py` |
+| R4 | A **Known & unchanged** block names the pairs that did not move, once | `correlation_report.py` |
+| R5 | A **Dispersion & rotation** section: each proxy's mean \|corr\| to the other seven (regime vs structural) plus a cross-sectional separation table | `correlation_report.py` |
+| R6 | The flat 28-pair heatmap ships in the **FULL EDITION only** (the first fire of an ISO week) | `correlation_report.py` |
+
+### The threshold is measured, and it is NOT 0.20
+
+The ledger threshold is **0.07** — the measured 90th percentile of the smoothed 20-session
+daily movement, computed with the implementation's own definition (20-session windows,
+19 in-window returns, 3-day median smoothing): **p50 0.0082, p90 0.0727, p95 0.1142, p99
+0.2319 over 6,412 pair-day observations** (2025-12-17..2026-12-16).
+
+The structural 0.20 shift threshold is **not** reused: it was calibrated on the 6-month
+matrix, and a threshold never ports across a metric change. The checker now REFUSES a
+ledger carrying 0.20, and refuses one outside [0.04, 0.10].
+
+At 0.07 the median day flags 1 pair and 39% of days flag none — which is the point:
+"nothing material moved" becomes a publishable answer instead of a silent repeat of
+yesterday's levels.
+
+### Validation (all measured, not claimed)
+
+- **The contract test is green**: the contract is satisfiable AND every breach is caught —
+  12 NEW mutations (dropped ledger, dropped known-and-unchanged, the structural threshold
+  ported onto the ledger, an uncalibrated threshold, a missing ledger max move, the wrong
+  regime window, a lying `full_edition` flag, a hand-written TL;DR, a TL;DR that disagrees
+  with its own ledger, a dispersion table missing a proxy, a reply missing the ledger's
+  largest move, a reply missing the ledger threshold) plus the 9 pre-existing ones and the
+  duplicate-window case.
+- **The renderer refuses a missing `--regime-matrices`** (exit 3) — the same fail-loudly
+  rule `--series` and `--partial` already had.
+- **The server-side regime matrix matches an independent local recomputation to 0.000001**
+  (max abs difference over all 28 pairs, window 2026-11-18 -> 2026-12-16).
+- **A real dry run passes 28/28 checker assertions** (live Yahoo series, server-side
+  matrices, 5 regime windows, lean edition).
+- The dry run's TL;DR reads, in full: *"Nothing material moved — no pair cleared the 0.07
+  threshold … **Current regime (20 sessions): SPY-TLT -0.48 - bonds offset equity risk, so
+  TLT still hedges a growth selloff** … **Structural anchor (6 months): SPY-TLT -0.03 —
+  bonds are effectively uncorrelated with equities**"*. That single paragraph is the case
+  for R1: the old artifact would have said only the second half, for weeks.
+
+### Operational notes
+
+- The helper now makes **5 bridge calls** per fire (structural, prior-week, regime-triple,
+  partial, cross-check) instead of 4. The bridge is metered per CALL, and the five regime
+  windows come back in ONE call, not five.
+- The full edition is derived mechanically (the run date's ISO week differs from the window
+  end's), so no schedule logic is needed anywhere.
+- The `mats_regime.json` windows are anchored on the PUBLISHED window end, so the
+  in-progress session is never inside a regime window.
+
+**Not changed:** the deployed cron #12 prompt, the schedule, the universe (8 proxies), the
+6-month structural window, the 0.20 structural threshold, and every published artifact.

@@ -112,7 +112,7 @@ SERIES_LEAD_DAYS = 14
 # and the raw.githubusercontent CDN has been measured serving a stale blob for >17
 # minutes after a push. Without the marker check, a stale helper wins the fetch and the
 # renderer then fails on its missing inputs.
-HELPER_VERSION = "correlation-matrix-v2"
+HELPER_VERSION = "correlation-matrix-v3"
 
 
 def _write_json(path, payload):
@@ -269,7 +269,7 @@ FROM wide
 """
 
 
-def matrix_from_row(row, tickers):
+def matrix_from_row(row, tickers, prefix=""):
     m = {a: {} for a in tickers}
     for a in tickers:
         for b in tickers:
@@ -277,11 +277,108 @@ def matrix_from_row(row, tickers):
                 m[a][b] = 1.0
             else:
                 ka, kb = corr_key(a, b), corr_key(b, a)
-                key = ka if ka in row else kb
+                key = prefix + (ka if (prefix + ka) in row else kb)
                 val = row.get(key)
                 m[a][b] = float(val) if val is not None else None
                 m[b][a] = m[a][b]
     return m
+
+
+# ----------------------------------------------------------------- regime windows
+# WHY A SHORT WINDOW AT ALL (measured 2026-12-17 over 23 published artifacts)
+# ---------------------------------------------------------------------------
+# The published 6-month matrix moved a mean of 0.0083 per pair per day (median
+# 0.0040) and only 7 of 28 pairs ever changed magnitude band in 23 consecutive
+# artifacts - so the daily product carried almost no information. A 20-session
+# window over the SAME series moves 4x faster (mean 0.0326) and, over the same
+# period, DISAGREED with the published hedge verdict on 13 of 20 window ends.
+#
+# The regime windows are computed SERVER-SIDE by the same DuckDB corr() as the
+# structural matrix - the short view is a different WINDOW, not a different method.
+# All windows come back in ONE bridge call (one SELECT with a date filter per
+# window), because the bridge is metered per call, not per row.
+#
+# CONVENTION: a window's return observations are the sessions INSIDE it
+# (date > window_start), exactly like the structural matrix - the first in-window
+# session contributes no return because it has no in-window base.
+
+REGIME_SESSIONS = 20
+REGIME_HISTORY = 5
+REGIME_SMOOTHING = 3
+
+
+def regime_windows(common, sessions, history, end_iso=None):
+    """The last `history` consecutive windows of `sessions` common sessions, newest first.
+
+    Each window ends on a common session; the window's own start is the session
+    `sessions - 1` earlier. `end_iso` pins the newest window to the PUBLISHED
+    window end, so the in-progress session is never inside a regime window.
+    """
+    if end_iso:
+        common = [d for d in common if d <= end_iso]
+    out = []
+    for i in range(history):
+        idx = len(common) - 1 - i
+        if idx - sessions + 1 < 0:
+            break
+        out.append({"index": i,
+                    "start": common[idx - sessions + 1],
+                    "end": common[idx],
+                    "n_sessions": sessions,
+                    "n_return_obs": sessions - 1})
+    return out
+
+
+def build_regime_sql(series_map, windows, tickers):
+    """One server-side SELECT: the correlation matrix for EVERY regime window."""
+    dates = sorted(set.intersection(*[set(series_map[t]) for t in tickers]))
+    parts = []
+    for t in tickers:
+        vals = ",".join(f"('{d}',{series_map[t][d]:.6f})" for d in dates)
+        parts.append(f"SELECT '{sql_alias(t)}' AS ticker, date, px "
+                     f"FROM (VALUES {vals}) AS v(date, px)")
+    union = "\n  UNION ALL\n".join(parts)
+    cols = []
+    for t in tickers:
+        cols.append(f"max(CASE WHEN ticker='{sql_alias(t)}' THEN r END) AS {sql_alias(t)}")
+    collist = ",\n    ".join(cols)
+    terms = []
+    for w in windows:
+        i = w["index"]
+        s = w["start"]
+        terms.append(f"count(CASE WHEN date > '{s}' THEN {sql_alias(tickers[0])} END) AS w{i}_n")
+        for a in range(len(tickers)):
+            for b in range(a + 1, len(tickers)):
+                x, y = tickers[a], tickers[b]
+                terms.append(
+                    f"round(corr(CASE WHEN date > '{s}' THEN {sql_alias(x)} END, "
+                    f"CASE WHEN date > '{s}' THEN {sql_alias(y)} END), 6) "
+                    f"AS w{i}_{corr_key(x, y)}")
+    terms_join = ",\n  ".join(terms)
+    return f"""
+WITH px AS (
+  {union}
+),
+common AS (
+  SELECT date FROM px GROUP BY date HAVING count(DISTINCT ticker) = {len(tickers)}
+),
+pxi AS (
+  SELECT p.ticker, p.date, p.px FROM px p JOIN common c ON p.date = c.date
+),
+ret AS (
+  SELECT ticker, date,
+         ln(px / lag(px) OVER (PARTITION BY ticker ORDER BY date)) AS r
+  FROM pxi
+),
+wide AS (
+  SELECT date,
+    {collist}
+  FROM ret WHERE r IS NOT NULL GROUP BY date
+)
+SELECT
+  {terms_join}
+FROM wide
+"""
 
 
 # ----------------------------------------------------------------- cross-check
@@ -399,6 +496,18 @@ def main():
                     help="do NOT write series.json (the renderer will then fail loudly)")
     ap.add_argument("--no-partial", action="store_true",
                     help="do NOT write mats_partial.json (the renderer will then fail loudly)")
+    ap.add_argument("--regime-sessions", type=int, default=REGIME_SESSIONS,
+                    help="sessions per REGIME window - the current-regime view that "
+                         "actually moves day to day (default: 20)")
+    ap.add_argument("--regime-history", type=int, default=REGIME_HISTORY,
+                    help="how many consecutive regime windows to compute. 3 are needed "
+                         "for the 3-day median smoothing; 5 also gives the stable-pair "
+                         "range. All of them come back in ONE server-side call.")
+    ap.add_argument("--regime-out", default=None,
+                    help="where the regime matrices are written (default: mats_regime.json "
+                         "NEXT TO --out)")
+    ap.add_argument("--no-regime", action="store_true",
+                    help="do NOT write mats_regime.json (the renderer will then fail loudly)")
     args = ap.parse_args()
 
     tickers = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
@@ -412,6 +521,8 @@ def main():
         args.series_out = os.path.join(out_dir, "series.json")
     if args.partial_out is None:
         args.partial_out = os.path.join(out_dir, "mats_partial.json")
+    if args.regime_out is None:
+        args.regime_out = os.path.join(out_dir, "mats_regime.json")
 
     if not ensure_bridge():
         print(json.dumps({"error": "bridge_fetch_failed"}))
@@ -499,6 +610,62 @@ def main():
                 result["prior_sources"] = []
         else:
             result["window_prior"] = {"error": "insufficient_common_dates", "n": len(pdates)}
+
+    # --- REGIME WINDOWS: the current-regime view (short windows, same method) --
+    #     The structural matrix above answers "what is the 6-month structure"; these
+    #     answer "what is the regime NOW, and what moved since yesterday". The
+    #     published 6-month matrix moves a mean of 0.0083 per pair per day - too
+    #     little to carry a daily product - while a 20-session window moves 4x that
+    #     and is the view that disagreed with the published hedge verdict on 13 of
+    #     the last 20 window ends (measured 2026-12-17).
+    #
+    #     The windows are anchored on the PUBLISHED window end, so the in-progress
+    #     session is never inside a regime window, and they are all computed in ONE
+    #     server-side call (the bridge is metered per CALL, not per row).
+    regime_doc, regime_path = None, None
+    if not args.no_regime:
+        all_common = common_dates(full_map)
+        wins = regime_windows(all_common, args.regime_sessions, args.regime_history,
+                              end_iso=end.isoformat())
+        if len(wins) < REGIME_SMOOTHING:
+            print(json.dumps({"error": "regime_insufficient_common_dates",
+                              "n_common": len(all_common),
+                              "need": args.regime_sessions + REGIME_SMOOTHING - 1}))
+            return 1
+        lo, hi = wins[-1]["start"], wins[0]["end"]
+        rseries = {t: {d: full_map[t][d] for d in all_common if lo <= d <= hi}
+                   for t in tickers}
+        rsql = build_regime_sql(rseries, wins, tickers)
+        rrow = shibui_sql(rsql, f"{len(tickers)}-asset correlation matrix over "
+                                  f"{len(wins)} short ({args.regime_sessions}-session) "
+                                  f"regime windows, {lo} to {hi}")
+        if isinstance(rrow, dict) or not rrow:
+            print(json.dumps({"error": "shibui_failed_regime", "detail": rrow}))
+            return 1
+        rrow = rrow[0]
+        readings = []
+        for w in wins:
+            readings.append({
+                "index": w["index"],
+                "start": w["start"],
+                "end": w["end"],
+                "n_sessions": w["n_sessions"],
+                "n_return_obs": w["n_return_obs"],
+                "matrix_returns": matrix_from_row(rrow, tickers, prefix=f"w{w['index']}_"),
+            })
+        regime_doc = {
+            "regime_sessions": args.regime_sessions,
+            "history": len(readings),
+            "smoothing": REGIME_SMOOTHING,
+            "readings": readings,
+            "server_side": True,
+            "engine": "shibui.stock_data_query (DuckDB corr(), one call)",
+            "note": "each reading is the same server-side corr() over a short window "
+                    "ending at that session; the renderer smooths them and derives the "
+                    "change ledger from the smoothed series",
+        }
+        regime_path = args.regime_out
+        _write_json(regime_path, regime_doc)
 
     # --- rolled window
     if args.rolled_end:
@@ -604,6 +771,9 @@ def main():
         "out": args.out,
         "series": series_path,
         "partial": partial_path,
+        "regime": regime_path,
+        "regime_windows": len((regime_doc or {}).get("readings", [])),
+        "regime_sessions": (regime_doc or {}).get("regime_sessions"),
         "partial_window_end": (partial_doc or {}).get("window", {}).get("end"),
         "partial_includes_in_progress": (partial_doc or {}).get("includes_in_progress_session"),
         "crosscheck": "crosscheck_shibui_raw" in result,

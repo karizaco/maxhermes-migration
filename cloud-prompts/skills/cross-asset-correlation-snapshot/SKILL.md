@@ -97,8 +97,9 @@ done
 # independently (measured 2026-11-04: raw.githubusercontent served a stale blob for >17
 # minutes after a push while jsDelivr was fresh). A MARKER, not an exit code, decides
 # which copy is current:
-#   * an OLDER helper does not write series.json / mats_partial.json at all,
-#   * an OLDER renderer silently drops three sections instead of failing.
+#   * an OLDER helper does not write series.json / mats_partial.json / mats_regime.json,
+#   * an OLDER renderer silently drops three sections instead of failing, and an
+#     OLDER renderer has no change ledger at all.
 # So a stale copy must never win the fetch.
 SP=cloud-prompts/skills/cross-asset-correlation-snapshot/scripts
 fetch_script() {   # $1 = filename, $2 = capability marker
@@ -117,8 +118,8 @@ fetch_script() {   # $1 = filename, $2 = capability marker
   echo "FETCH FAILED: $1 — no copy carries the marker $mark"
   return 1
 }
-fetch_script correlation_matrix.py correlation-matrix-v2 || { echo "no artifact; no push"; exit 1; }
-fetch_script correlation_report.py cross-asset-v4 || { echo "no artifact; no push"; exit 1; }
+fetch_script correlation_matrix.py correlation-matrix-v3 || { echo "no artifact; no push"; exit 1; }
+fetch_script correlation_report.py cross-asset-v5 || { echo "no artifact; no push"; exit 1; }
 
 # window-end = the last COMPLETED session (see "partial session" rule below)
 python3 /workspace/correlation_matrix.py \
@@ -132,7 +133,7 @@ Add `--rolled-end <YYYY-MM-DD>` for a week-rolled comparison window.
 The helper prints a JSON summary and writes `mats.json` with
 `matrix_returns`, `window`, `sources`, and (with `--cross-check`) `crosscheck_shibui_raw`.
 
-### The helper writes ALL THREE files the renderer needs
+### The helper writes ALL FOUR files the renderer needs
 
 Since 2026-11-05 the helper itself emits every input the renderer reads, so **no wrapper
 script is involved and the render command below works verbatim**:
@@ -142,6 +143,7 @@ script is involved and the render command below works verbatim**:
 | `data_cross/mats.json` | `correlation_matrix.py` | the published server-side returns matrix + the matched-length prior-week matrix + source health |
 | `data_cross/series.json` | `correlation_matrix.py` | `{symbol: [[date, adjclose, rawclose], …]}` — from ~2 weeks **before** the window start (the matrix's first return observation needs the prior close as its base) through **today** (the intraday column needs the partial bar) |
 | `data_cross/mats_partial.json` | `correlation_matrix.py` | `{"matrix_returns": {…}}` for the same window **including** the in-progress session, computed through the helper's own `build_sql` + `shibui_sql` — server-side DuckDB `corr()`, never by hand |
+| `data_cross/mats_regime.json` | `correlation_matrix.py` | the **regime** readings: five consecutive short windows (20 sessions each) of the same server-side `corr()`, newest first. This is the CURRENT-REGIME view and the source of the change ledger |
 
 **Before this, `series.json` and `mats_partial.json` came from an ad-hoc wrapper.** If the
 wrapper was not written, three load-bearing sections silently vanished from the artifact —
@@ -202,15 +204,16 @@ locally-computed matrix while implying the server-side one was used.
 #    hand-picked window end: on 2026-11-03 a hand-picked 2026-10-30 silently published
 #    the previous day's window (a duplicate of the 2026-11-02 artifact) even though
 #    Yahoo's series contained the 2026-11-02 bar.
-#    This one call also writes series.json and mats_partial.json — see the table above.
+#    This one call also writes series.json, mats_partial.json AND mats_regime.json
+#    (the five short regime windows) — see the table above.
 python3 /workspace/correlation_matrix.py --symbols 'SPY,QQQ,IWM,TLT,GLD,UUP,EEM,^VIX' \
   --window-end auto --prior-window --basis adjclose --cross-check \
   --out /workspace/data_cross/mats.json
 
-# 2) write the two PROSE sections to files (prose is hand-written; tables are not)
-cat > /workspace/tldr.txt <<'EOF'
-...TL;DR prose...
-EOF
+# 2) write the deviations section to a file (prose is hand-written; tables are not)
+#    The TL;DR is NOT hand-written any more: the renderer DERIVES it from the change
+#    ledger, because a hand-written summary is what re-stated the same static facts
+#    for three weeks while SPY-TLT walked from +0.24 to -0.02.
 cat > /workspace/deviations.txt <<'EOF'
 ...deviations-from-spec bullets...
 EOF
@@ -220,7 +223,8 @@ python3 /workspace/correlation_report.py \
   --current /workspace/data_cross/mats.json \
   --partial /workspace/data_cross/mats_partial.json \
   --series  /workspace/data_cross/series.json \
-  --tl-dr /workspace/tldr.txt --deviations /workspace/deviations.txt \
+  --regime-matrices /workspace/data_cross/mats_regime.json \
+  --deviations /workspace/deviations.txt \
   --date <YYYY-MM-DD> --iso-week <YYYY-Wnn> --fire-et <HH:MM> \
   --regime "<regime tag>" --out /workspace/cross-asset/<YYYY-MM-DD>.md
 ```
@@ -245,6 +249,19 @@ for `series:` and `partial:` paths) and render again.
 - **Sign-aware delta arrows** (➕/➖) on the week-over-week table.
 - **Determinism.** Every table has the same columns, the same order and the same band
   thresholds on every run, which is what makes week-over-week comparison meaningful.
+- **The CHANGE LEDGER leads.** The headline is what MOVED since the previous session, not
+  the level: `🧭 Change ledger` (the day-over-day movement of the 3-day-median-smoothed
+  20-session correlation, severity per pair), then `🌡️ Regime matrix` (the current regime),
+  `🪨 Known & unchanged` (the pairs that did NOT move — stated once instead of re-read
+  daily), `📐 Dispersion & rotation` (each proxy's average correlation to the other seven,
+  regime vs structural, plus the cross-sectional separation table), and only then
+  `🧊 Structural matrix` (the 6-month anchor).
+- **The TL;DR is derived, never typed.** It is generated from the same ledger the tables
+  use, so it cannot drift from them. `--tl-dr` still exists as an override, but the
+  procedure does not write one.
+- **The flat 28-pair heatmap is the FULL EDITION only** — the first fire of an ISO week
+  (the renderer derives it: the run date's ISO week differs from the window end's). The
+  lean edition omits it because it repeats both matrices.
 
 ### The window end is derived, never chosen
 
@@ -263,8 +280,9 @@ you spot it.
 
 ### Rules for the renderer
 
-1. **Never hand-write a table.** Prose (TL;DR, deviations, regime tag) may be written by hand
-   into `tldr.txt` / `deviations.txt`; every table comes from the script.
+1. **Never hand-write a table.** Prose (deviations, regime tag) may be written by hand
+   into `deviations.txt`; every table comes from the script. The TL;DR is DERIVED by the
+   renderer — do not hand-write it.
 2. **The renderer is not a source.** It formats `mats.json`; it never fetches data. If a
    comparison window is missing, omit that section rather than hand-filling it — but if
    `--series` or `--partial` is missing, the renderer **FAILS**, and that is the intended
@@ -283,6 +301,15 @@ you spot it.
 6. **The performance table's window return is measured from the close BEFORE the window's
    first session** — that is the base of the matrix's first return observation. Starting the
    return at the first in-window close is one bar short of the matrix it describes.
+7. **Never port a threshold across a metric change.** The structural shift threshold (0.20)
+   was calibrated on the 6-month matrix. The ledger's threshold (0.07) is the measured 90th
+   percentile of the smoothed 20-session daily movement (p50 0.0082, p90 0.0727, p95 0.1142
+   over 6,412 pair-day observations, 2025-12-17..2026-12-16). The checker refuses a ledger
+   carrying 0.20 and refuses one outside [0.04, 0.10]. If the movement distribution shifts,
+   RECALIBRATE and publish the new basis.
+8. **The regime window is the current-regime view; the structural window is the anchor.**
+   Never publish the 6-month matrix alone: it moved a mean of 0.0083 per pair per day, and
+   its verdict contradicted the 20-session truth on 13 of the last 20 window ends.
 
 ## The artifact contract — MANDATORY pre-push check
 
@@ -291,7 +318,7 @@ assertions, not a reading exercise: the 2026-11-04 artifact looked fine and woul
 failed several of them.
 
 The gate is **fetched at run time** and is demanded by its capability marker
-`cross-asset-v4`: the CDNs cache `main` independently, so a copy without that marker is a
+`cross-asset-v5`: the CDNs cache `main` independently, so a copy without that marker is a
 stale gate that checks fewer rules. If no copy carries it, the run stops — it does not
 publish an ungated artifact.
 
@@ -309,13 +336,13 @@ for U in \
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$C.tmp" "$U" 2>/dev/null
   fi
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'cross-asset-v4' "$C.tmp" 2>/dev/null; then
+     && grep -q 'cross-asset-v5' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'cross-asset-v4' "$C" 2>/dev/null; then
-  echo "check_cross_asset_artifact.py: UNAVAILABLE (no copy carrying cross-asset-v4) - do NOT publish an artifact that was not gated"
+if [ ! -s "$C" ] || ! grep -q 'cross-asset-v5' "$C" 2>/dev/null; then
+  echo "check_cross_asset_artifact.py: UNAVAILABLE (no copy carrying cross-asset-v5) - do NOT publish an artifact that was not gated"
   exit 1
 fi
 
@@ -328,22 +355,32 @@ python3 "$C" \
 
 It asserts:
 
-- the front matter exists and carries `contract: cross-asset-v4` (a missing marker means a
+- the front matter exists and carries `contract: cross-asset-v5` (a missing marker means a
   **stale renderer** produced the file — re-fetch and re-run);
 - `window_end_derived_from_data: true` — a hand-picked `--window-end` is the 2026-11-03
   stale-window bug and is refused;
 - `window_start` / `window_end` / `n_sessions` agree with `mats.json` (a hand-edited
   front matter is caught);
-- all eight sections are present, including `📈 Performance`, `🧪 Effect of the excluded
-  partial session` and `📎 Appendix — price-level correlations`;
+- all eleven sections are present, including `🧭 Change ledger`, `🌡️ Regime matrix`,
+  `🪨 Known & unchanged`, `📐 Dispersion & rotation`, `📈 Performance`, `🧪 Effect of the
+  excluded partial session` and `📎 Appendix — price-level correlations`;
+- `regime_sessions: 20` — the short window that actually moves is published;
+- `ledger_threshold` is a number in [0.04, 0.10] and is NOT the structural 0.20 (a
+  threshold never ports across a metric change), and `ledger_max_move` /
+  `ledger_flagged_pairs` are published;
+- `full_edition` agrees with the sections: the flat heatmap is present only in the full
+  edition;
+- the TL;DR is the DERIVED one (its title says so) and it names the ledger's top flagged
+  pair — a hand-written summary cannot pass this;
+- the dispersion table carries all eight proxies;
 - all five colour bands (🟥🟧🟨🟩🟦) are present and no markdown table has a ragged cell
   count;
-- the front matter carries a `signal_line` holding the max pair move, the 0.20 threshold
-  and the hedge implication;
+- the front matter carries a `signal_line` holding the ledger's largest move, the ledger
+  threshold, the structural max pair move, the 0.20 threshold and the hedge implication;
 - the excluded-partial-session section does **not** overstate itself: it may only claim
   the proof when the partial matrix really included a newer session;
-- the reply's first `### Signal` line names the hedge pair, the max pair move, the 0.20
-  threshold and the hedge implication.
+- the reply's first `### Signal` line carries the same facts as the artifact's
+  `signal_line`.
 
 ### THE DUPLICATE-WINDOW ASSERTION
 
@@ -376,16 +413,19 @@ else — so the actionable line was a scroll away from where the reader starts.
 copy it verbatim from the artifact's front matter:
 
 ```
-signal_line: SPY–TLT +0.31 → bonds move WITH equities, so TLT is a weak diversifier, not a hedge against a growth selloff; best equity offset in the universe is UUP–SPY -0.34 · best diversifier QQQ–TLT +0.16 · largest pair move 0.0346 vs the 0.20 regime-shift threshold (0.1654 to go)
+signal_line: no pair moved past the 0.07 threshold - the 20-session regime structure is unchanged from the previous session · SPY–TLT -0.03 → bonds are effectively uncorrelated with equities, so TLT neither hedges nor amplifies a growth selloff; best equity offset in the universe is UUP–SPY -0.12 · best diversifier QQQ–UUP -0.03 · largest regime move 0.0144 vs the 0.07 material-move threshold · largest structural move 0.0689 vs the 0.20 regime-shift threshold (0.1311 to go)
 ```
 
-It carries three facts, in this order:
+It carries five facts, in this order:
 
-1. **the hedge implication** — which instrument actually offsets which risk, in one clause;
-2. **the best diversifier** in the universe, as a headline;
-3. **the distance to the shift threshold** — `max_pair_move` against the 0.20
-   regime-shift threshold, because that number is the routine's actual output and it says
-   how much has to change for the picture to flip.
+1. **the CHANGE** — what moved since the previous session, and how many pairs cleared the
+   ledger threshold. This is the headline: the level of a 6-month matrix barely moves, and
+   repeating it every day is what made 23 consecutive artifacts read like the same file;
+2. **the hedge implication** — which instrument actually offsets which risk, in one clause;
+3. **the best diversifier** in the universe, as a headline;
+4. **the ledger's largest move** against its own measured threshold (0.07);
+5. **the distance to the structural shift threshold** — the 6-month matrix's week-over-week
+   `max_pair_move` against 0.20, which says how much the ANCHOR would have to move.
 
 The renderer computes it from the same numbers the tables use, so the reply can never
 drift from the artifact. Do not recompute a correlation by hand to write it.

@@ -147,14 +147,54 @@ def build_docs(tmp):
     }
     partial_path = tmp / "mats_partial.json"
     partial_path.write_text(json.dumps(partial), encoding="utf-8")
-    return series_path, mats_path, partial_path
+
+    # The REGIME readings: five short windows, newest first. SPY-TLT steps UP in the
+    # two newest readings, so the 3-reading median smoothing produces a real
+    # day-over-day movement that crosses the ledger threshold, while every other
+    # pair stays flat - so both the flagged path and the known-and-unchanged table
+    # have content.
+    def bump(base, bumps):
+        m = {a: {} for a in SYMS}
+        for a in SYMS:
+            for b in SYMS:
+                if a == b:
+                    m[a][b] = 1.0
+                else:
+                    key = (a, b) if (a, b) in OFFDIAG else (b, a)
+                    m[a][b] = round(OFFDIAG[key] * base, 4)
+        for (a, b), d in bumps.items():
+            m[a][b] = round(m[a][b] + d, 4)
+            m[b][a] = m[a][b]
+        return m
+    readings = []
+    for i, step in enumerate([0.12, 0.12, 0.0, 0.0, 0.0]):
+        readings.append({
+            "index": i,
+            "start": f"2026-10-{20 + i:02d}",
+            "end": f"2026-10-{21 + i:02d}",
+            "n_sessions": 20,
+            "n_return_obs": 19,
+            "matrix_returns": bump(1.0, {("SPY", "TLT"): step}),
+        })
+    regime_doc = {
+        "regime_sessions": 20,
+        "history": len(readings),
+        "smoothing": 3,
+        "readings": readings,
+        "server_side": True,
+        "engine": "shibui.stock_data_query (DuckDB corr(), one call)",
+    }
+    regime_path = tmp / "mats_regime.json"
+    regime_path.write_text(json.dumps(regime_doc), encoding="utf-8")
+    return series_path, mats_path, partial_path, regime_path
 
 
-def run_renderer(tmp, series_path, mats_path, partial_path, out_path):
+def run_renderer(tmp, series_path, mats_path, partial_path, out_path, regime_path=None):
     cmd = [sys.executable, str(RENDER_PATH),
            "--current", str(mats_path),
            "--partial", str(partial_path),
            "--series", str(series_path),
+           "--regime-matrices", str(regime_path or (tmp / "mats_regime.json")),
            "--date", ART_DATE, "--iso-week", "2026-W45", "--fire-et", "10:00",
            "--regime", "stocks/bonds positively coupled but weak (SPY-TLT +0.31)",
            "--out", str(out_path)]
@@ -182,13 +222,13 @@ def main():
     tmp = Path(tmpdir)
     print(f"test_cross_asset_contract: workdir {tmpdir}")
 
-    series_path, mats_path, partial_path = build_docs(tmp)
+    series_path, mats_path, partial_path, regime_path = build_docs(tmp)
     art_path = tmp / f"{ART_DATE}.md"
     out_dir = tmp / "published"
     out_dir.mkdir()
 
     # ---- 1. the renderer produces a conforming artifact -----------------------
-    p = run_renderer(tmp, series_path, mats_path, partial_path, art_path)
+    p = run_renderer(tmp, series_path, mats_path, partial_path, art_path, regime_path)
     if p.returncode != 0:
         fail(f"renderer exited {p.returncode}\n{p.stdout}\n{p.stderr}")
         print(f"test_cross_asset_contract: {len(FAILURES)} FAILURE(S)")
@@ -237,7 +277,7 @@ def main():
                             "window_end_derived_from_data: false"), None
 
     def m_stale_contract(text):
-        return text.replace("contract: cross-asset-v4", "contract: cross-asset-v3"), None
+        return text.replace("contract: cross-asset-v5", "contract: cross-asset-v4"), None
 
     def m_drop_section(text):
         i = text.find("## 📈 Performance")
@@ -277,6 +317,73 @@ def main():
     mutate_and_expect_failure("reply-without-hedge-implication", m_reply_without_implication)
     mutate_and_expect_failure("reply-without-threshold", m_reply_without_threshold)
 
+    def m_drop_ledger(text):
+        i = text.find("## 🧭 Change ledger")
+        j = text.find("## 🌡 Regime matrix")
+        return text[:i] + text[j:], None
+
+    def m_drop_known_unchanged(text):
+        i = text.find("## 🪨 Known & unchanged")
+        j = text.find("## 📐 Dispersion & rotation")
+        return text[:i] + text[j:], None
+
+    def m_ledger_threshold_ported(text):
+        return text.replace("ledger_threshold: 0.07", "ledger_threshold: 0.20"), None
+
+    def m_ledger_threshold_uncalibrated(text):
+        return text.replace("ledger_threshold: 0.07", "ledger_threshold: 0.50"), None
+
+    def m_no_ledger_max_move(text):
+        return re.sub(r"^ledger_max_move: .*$", "ledger_max_move:", text, flags=re.M), None
+
+    def m_regime_sessions_wrong(text):
+        return text.replace("regime_sessions: 20", "regime_sessions: 127"), None
+
+    def m_full_edition_lies(text):
+        return text.replace("full_edition: no", "full_edition: yes"), None
+
+    def m_tldr_handwritten(text):
+        return text.replace("TL;DR (derived from the change ledger)", "TL;DR"), None
+
+    def m_tldr_disagrees_with_ledger(text):
+        i = text.find("TL;DR (derived from the change ledger)")
+        j = text.find("## 🧭 Change ledger")
+        block = text[i:j].replace("**SPY–TLT", "**QQQ–IWM", 1)
+        return text[:i] + block + text[j:], None
+
+    def m_dispersion_missing_proxy(text):
+        i = text.find("## 📐 Dispersion & rotation")
+        j = text.find("## 🧊 Structural matrix")
+        block = text[i:j].replace("| **UUP** |", "| **XXX** |", 1)
+        return text[:i] + block + text[j:], None
+
+    def m_reply_without_ledger_move(text):
+        return text, ("### Signal\n" + sig.replace("0.1200", "0.9999") + "\n\n"
+                      "### Method & caveats\n- synthetic\n")
+
+    def m_reply_without_ledger_threshold(text):
+        sig2 = sig.replace("0.07", "seven-hundredths")
+        return text, ("### Signal" + chr(10) + sig2 + chr(10) + chr(10)
+                      + "### Method & caveats" + chr(10) + "- synthetic" + chr(10))
+
+    mutate_and_expect_failure("dropped-change-ledger", m_drop_ledger)
+    mutate_and_expect_failure("dropped-known-unchanged", m_drop_known_unchanged)
+    mutate_and_expect_failure("ledger-threshold-ported-from-structural",
+                             m_ledger_threshold_ported)
+    mutate_and_expect_failure("ledger-threshold-outside-the-calibrated-band",
+                             m_ledger_threshold_uncalibrated)
+    mutate_and_expect_failure("missing-ledger-max-move", m_no_ledger_max_move)
+    mutate_and_expect_failure("wrong-regime-sessions", m_regime_sessions_wrong)
+    mutate_and_expect_failure("full-edition-flag-lies", m_full_edition_lies)
+    mutate_and_expect_failure("handwritten-tldr", m_tldr_handwritten)
+    mutate_and_expect_failure("tldr-disagrees-with-the-ledger",
+                             m_tldr_disagrees_with_ledger)
+    mutate_and_expect_failure("dispersion-missing-a-proxy", m_dispersion_missing_proxy)
+    mutate_and_expect_failure("reply-without-the-ledgers-largest-move",
+                             m_reply_without_ledger_move)
+    mutate_and_expect_failure("reply-without-the-ledger-threshold",
+                             m_reply_without_ledger_threshold)
+
     # ---- 5. THE DUPLICATE WINDOW ---------------------------------------------
     # A second published artifact carrying the SAME window end must be refused.
     dup = out_dir / "2026-11-06.md"
@@ -313,6 +420,19 @@ def main():
              "— it must fail loudly")
     else:
         print(f"  ok   renderer refuses a missing --partial (exit {p.returncode})")
+
+    missing_regime = tmp / "no_regime.json"
+    p = subprocess.run(
+        [sys.executable, str(RENDER_PATH), "--current", str(mats_path),
+         "--partial", str(partial_path), "--series", str(series_path),
+         "--regime-matrices", str(missing_regime),
+         "--date", ART_DATE, "--iso-week", "2026-W45", "--fire-et", "10:00",
+         "--out", str(tmp / "nope.md")], capture_output=True, text=True)
+    if p.returncode == 0:
+        fail("the renderer wrote an artifact with --regime-matrices pointing at a "
+             "missing file - it must fail loudly")
+    else:
+        print(f"  ok   renderer refuses a missing --regime-matrices (exit {p.returncode})")
 
     # ---- 7. the renderer refuses an OMITTED --series outright -----------------
     p = subprocess.run(
