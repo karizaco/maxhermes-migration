@@ -1854,7 +1854,7 @@ It asserts the skeleton, the 3-bullet TL;DR, the verdict in the first 15 lines, 
 `Ideas promoted` count against the number of ✅ IDEA blocks, the required columns on every
 row of both files, that every promoted idea states its stop class and its invalidation
 test, that every non-promoted candidate is accounted for, that no marker survived, and that
-the artifact carries the current contract marker (`bonde-artifact-v6` — a missing marker
+the artifact carries the current contract marker (`bonde-artifact-v7` — a missing marker
 means a stale copy of the script produced it; re-fetch and re-run), that NO artifact built
 under a superseded marker (v3/v4/v5/v6) passes a v7 gate, and that **every published candidate
 row satisfies the v7 membership gates** — a green body (`close >= open`), ADR ≥ 2%,
