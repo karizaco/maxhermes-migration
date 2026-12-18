@@ -1589,12 +1589,12 @@ for U in \
   "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/tools/reversal_bullish.py" \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/reversal_bullish.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$S.tmp" "$U" 2>/dev/null
-  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[567]' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v7' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[567]' "$S"; then
+if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v7' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy of the script carrying the current artifact contract)"
   echo "no artifact; no push"
   exit 1
@@ -1836,12 +1836,12 @@ for U in \
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$C.tmp" "$U" 2>/dev/null
   fi
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -qE 'bonde-artifact-v[567]' "$C.tmp" 2>/dev/null; then
+     && grep -q 'bonde-artifact-v7' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -qE 'bonde-artifact-v[567]' "$C" 2>/dev/null; then
+if [ ! -s "$C" ] || ! grep -q 'bonde-artifact-v7' "$C" 2>/dev/null; then
   echo "check_bonde_artifact.py: UNAVAILABLE (no copy carrying the current contract marker) - do NOT publish an artifact that was not gated"
   exit 1
 fi

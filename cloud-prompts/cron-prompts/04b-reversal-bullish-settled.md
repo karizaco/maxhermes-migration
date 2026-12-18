@@ -63,12 +63,12 @@ for U in \
   # for >17 minutes after a push, and a copy of the OLD script would publish the OLD stop
   # rule and the OLD artifact shape - the run would look clean and be wrong. The contents
   # API is authoritative and is NOT CDN-cached, so it is tried FIRST.
-  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[567]' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -q 'bonde-artifact-v7' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[567]' "$S"; then
+if [ ! -s "$S" ] || ! grep -q 'bonde-artifact-v7' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy carrying the current contract marker)"
   echo "no artifact; no push"
   exit 1
