@@ -125,3 +125,42 @@ the next fire would have, because the label is in the helper.
 only working route from this egress, and it served both `^VIX` and `^VIX3M` from the same
 five-minute bar. `shibui` over the MCP-over-HTTP bridge answered normally; the MCP probe
 reported `catalog_ok total=135 finance_tools=0`.
+
+## 2026-12-18 fire — the ADL LEVEL rolls with its window, and the divergence band can invert in one session
+
+Two measurement facts that the artifact contract does not currently warn about. Both are published
+correctly; both are easy to misread on a fast read.
+
+**1. The cumulative ADL is a rolling 60-session level, so it is NOT comparable fire-to-fire.**
+The helper's A/D window is 60 sessions, so it rolls one session forward on every fire and the base
+date moves with it. The 2026-12-17 fire published a cumulative ADL of **-714** from base
+**2026-09-22**; the 2026-12-18 fire published **+193** from base **2026-09-23**. Nothing happened in
+the market between those two publications beyond one session — the BASE moved.
+
+*What the artifact now does:* quotes the ADL level with its base date, compares the SLOPE across
+fires (-192.12 vs -220.99 net advances per session on 2026-12-18 — window-consistent), and puts the
+base-date roll in `## Flags` as a reader warning, not only in the method note. The ADL slope is the
+comparable quantity; the level is not.
+
+**2. `breadth_divergence` is a RATIO of two populations, so it can flip band without participation
+collapsing.** On the settled 2026-12-17 session the large-cap universe rose to **36.09%** above its own
+20-DMA while the five index ETFs jumped from **0 of 5 to 3 of 5** above theirs (SPY, QQQ, QQQE) on
+Thursday's chip-led +3% melt-up. The spread collapsed from **+26.84 pp (BROAD)** to **-23.91 pp
+(NARROW)** in one session — a 50.75 pp swing in the metric while the breadth LEVEL rose by 9.25 pp.
+
+*What the artifact now does:* explains every band by its TWO legs (the universe's share and the index
+ETFs' share) rather than by the direction of the spread alone. A reader who sees "NARROW" without
+"3 of 5 index ETFs above their 20-DMA" will conclude participation collapsed. It did not: the same
+session's advance/decline tally was **719 advancing / 163 declining / 2 unchanged**, ratio **4.411** —
+the strongest session of the window.
+
+**Also measured on this fire (no code change needed).** The Cboe delayed-quote CDN answered
+**HTTP 403** (Cloudflare) for every User-Agent again — the Yahoo pinned fallback is the only working
+route from this egress. The bridge's internal CNBC cross-check on `^VIX` disagreed with the Yahoo
+print by **-0.78%** (17.85 at 14:01:01 ET vs the published 17.99), outside its 0.5% tolerance, while
+the bridge's own Yahoo-sourced `^VIX` print matched the published pair exactly — the published pair
+stays the single pinned Yahoo bar and the disagreement is flagged rather than smoothed away. The
+universe moved 875 → **884** names, and the rebuild of the 2026-12-16 session read **26.84%** /
+**504 / 376 / 3** on 883 names against the previous fire's published **26.86%** / **498 / 374 / 3** on
+875 — the drift is disclosed in the artifact rather than reconciled away.
+
