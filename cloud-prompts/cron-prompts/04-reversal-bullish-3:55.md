@@ -68,12 +68,12 @@ for U in \
   # for >17 minutes after a push, and a copy of the OLD script would publish the OLD stop
   # rule and the OLD artifact shape - the run would look clean and be wrong. The contents
   # API is authoritative and is NOT CDN-cached, so it is tried FIRST.
-  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[56]' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[567]' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[56]' "$S"; then
+if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[567]' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy carrying the current contract marker)"
   echo "no artifact; no push"
   exit 1
@@ -251,6 +251,18 @@ of [-0.24, +0.67], i.e. indistinguishable from zero):
    failed ONLY that floor average +0.07% at T+5 against +0.92% for the passers, so the floor
    stays at `vol_vs_30d_avg_pct` >= 100. Full write-up:
    `docs/IMPROVEMENTS-cron04-2026-12-17-volume-gate-and-down-closes.md`.
+**Two more contract changes on 2026-12-18 (v7).**
+
+9. **THE STOP TRAVELS WITH ITS VARIANTS.** `stop` is still THE stop (Bonde's rule with the 2.5%
+   max-loss cap). Every row also publishes `stop_uncapped` (his default level with NO cap — the
+   body low, or the bar low when the body low sits on the entry) and `stop_cap35` (the same level
+   under a 3.5% cap). Both are reference-only: they exist so the cap can be measured on the same
+   book instead of argued about. The checker re-derives both from the published fields.
+10. **THE 5-DAY-LOW WINDOW IS READ OFF ONE SERIES, and the seam is asserted.** The history is
+   fetched including the signal session when the provider has one; when it does not (the live
+   slot, before the close) the scanner's implied prior close must agree with the history series'
+   prior close within max(0.02, 0.4%), or the name is NOT published. `low_4_prev`, `low_5_prev`
+   and `f1_window_source` travel on every row.
 The long-term-trend gate is UNCHANGED, and so is the tight body-low stop (scaling the stop
 to each stock's own volatility made returns worse). Full write-up:
 `docs/IMPROVEMENTS-cron04-reversal-bullish.md` and

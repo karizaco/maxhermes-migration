@@ -45,19 +45,27 @@ V5_CSV_VALUES = ["body_dir"]
 # gate set now requires at most 2 down closes into the signal bar.
 V6_CSV_COLS = ["drop_days"]
 V6_CSV_VALUES = ["drop_days"]
+# v7 (2026-12-18) publishes the STOP VARIANTS (the uncapped Bonde level and the 3.5% cap)
+# and the 5-day-low WINDOW (the four-session minimum the gate uses, and which series each
+# row was judged on). The variants must be re-derivable from the published fields.
+V7_CSV_COLS = ["stop_uncapped", "stop_cap35", "low_4_prev", "f1_window_source"]
+V7_CSV_VALUES = ["stop_uncapped", "stop_cap35", "low_4_prev", "f1_window_source"]
+WINDOW_SOURCES = {"provider_same_series", "live_bar_seam_asserted"}
 # The v5 GATE VALUES. The checker asserts every published candidate against them, so a
 # row that slipped past a gate in the script cannot ship in the artifact.
 GATE_VALUES = dict(dcr_min=0.60, body_ratio_max=0.30, adr_min=2.0,
-                   vol_conviction_min=100.0, drop_days_max=2.0)
+                   vol_conviction_min=100.0, drop_days_max=2.0,
+                   stop_cap_variant_pct=3.5)
 STOP_CLASSES = {"STRUCTURAL", "BODY_LOW", "CAPPED", "NO_LEGAL_STOP",
                 "NOISE_BREACH"}          # NOISE_BREACH: legacy v3 vocabulary
 CAPITULATION_CLASSES = {"CAPITULATION", "LOW_VOLUME", "UNKNOWN"}
-CONTRACT_VERSION = "bonde-artifact-v6"
-# A v3/v4/v5 artifact was produced under a DIFFERENT gate set. It must NOT pass a v6 gate:
-# the v6 gates (green body, volume conviction, ADR >= 2%, <=2 down closes) are the
-# membership rules, so an artifact built under the old rules can contain rows that v6
-# forbids. FAIL CLOSED.
-LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3", "bonde-artifact-v4", "bonde-artifact-v5"}
+CONTRACT_VERSION = "bonde-artifact-v7"
+# A v3/v4/v5/v6 artifact was produced under a DIFFERENT gate set. It must NOT pass a v7 gate:
+# the v7 gates (green body, volume conviction, ADR >= 2%, <=2 down closes, and the published
+# stop variants + 5-day-low window) are the membership rules, so an artifact built under the
+# old rules can contain rows that v7 forbids. FAIL CLOSED.
+LEGACY_CONTRACT_VERSIONS = {"bonde-artifact-v3", "bonde-artifact-v4", "bonde-artifact-v5",
+                            "bonde-artifact-v6"}
 STOP_MAX_PCT = 2.5
 
 # display-label aliases for the markdown table headers
@@ -271,7 +279,9 @@ def check_md(path):
     if strict:
         # --- v4: both stop levels must be visible, and the published stop must be real
         for col, aliases in {"body_low": ("bodylow",), "stop_basis": ("stopbasis",),
-                              "body_dir": ("bodydir",)}.items():
+                              "body_dir": ("bodydir",),
+                              "stop_uncapped": ("stopuncapped",),
+                              "stop_cap35": ("stopcap35", "stop35", "stopat35")}.items():
             if any(any(a in hn for a in aliases) for hn in hnorm):
                 ok(f"the Candidates table has a '{col}' column")
             else:
@@ -312,7 +322,7 @@ def check_csv(path, md_rows, md_tickers, strict=False):
         rdr = csv.DictReader(fh)
         cols = rdr.fieldnames or []
         rows = list(rdr)
-    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else []) + (V5_CSV_COLS if strict else []) + (V6_CSV_COLS if strict else [])
+    required = REQUIRED_CSV_COLS + (V4_CSV_COLS if strict else []) + (V5_CSV_COLS if strict else []) + (V6_CSV_COLS if strict else []) + (V7_CSV_COLS if strict else [])
     values = REQUIRED_CSV_VALUES + (V4_CSV_VALUES if strict else []) + (V5_CSV_VALUES if strict else [])
     missing = [c for c in required if c not in cols]
     if missing:
@@ -468,6 +478,44 @@ def check_v5_gates(rows):
             ok(f"{t}: {dd:.0f} consecutive down closes <= {g['drop_days_max']:.0f}")
         else:
             bad(f"{t}: {dd:.0f} consecutive down closes is above the v6 limit of {g['drop_days_max']:.0f}")
+        # --- v7: the stop variants and the 5-day-low window --------------------
+        su = num(r, "stop_uncapped")
+        sc = num(r, "stop_cap35")
+        entry = num(r, "entry_price")
+        body_low = num(r, "body_low")
+        bar_low = num(r, "bar_low")
+        degen = str(r.get("body_stop_degenerate", "")).strip().lower() == "yes"
+        if su is None or entry is None:
+            bad(f"{t}: stop_uncapped is missing - the v7 stop variants cannot be verified")
+        else:
+            ref = bar_low if degen else body_low
+            if ref is not None and abs(su - ref) > 0.02:
+                bad(f"{t}: stop_uncapped {su:.2f} does not match the published "
+                    f"{'bar low' if degen else 'body low'} {ref:.2f}")
+            else:
+                ok(f"{t}: stop_uncapped {su:.2f} matches the published level")
+            want = max(su, entry * (1 - g["stop_cap_variant_pct"] / 100.0))
+            if sc is None or abs(sc - want) > 0.02:
+                bad(f"{t}: stop_cap35 {sc} is not re-derivable (expected {want:.2f} = "
+                    f"max(stop_uncapped, entry-{g['stop_cap_variant_pct']:.1f}%))")
+            else:
+                ok(f"{t}: stop_cap35 {sc:.2f} is re-derivable from the published fields")
+        l5 = num(r, "low_5_prev")
+        l4 = num(r, "low_4_prev")
+        if l4 is None or l5 is None:
+            bad(f"{t}: the 5-day-low window is missing (low_4_prev / low_5_prev)")
+        elif l4 < l5 - 0.0001:
+            bad(f"{t}: low_4_prev {l4:.4f} is BELOW the five-session minimum {l5:.4f} - "
+                f"the two windows are inconsistent")
+        else:
+            ok(f"{t}: the 5-day-low window is consistent (low_4_prev {l4:.4f} >= "
+               f"low_5_prev {l5:.4f})")
+        ws = str(r.get("f1_window_source", "")).strip()
+        if ws not in WINDOW_SOURCES:
+            bad(f"{t}: f1_window_source is {ws or 'empty'} - it must say which series the "
+                f"5-day-low window was judged on")
+        else:
+            ok(f"{t}: f1_window_source = {ws}")
         dcr = num(r, "dcr")
         if dcr is not None and dcr < g["dcr_min"]:
             bad(f"{t}: DCR {dcr:.4f} is below the gate value {g['dcr_min']}")

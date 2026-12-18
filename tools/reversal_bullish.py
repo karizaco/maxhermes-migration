@@ -98,7 +98,7 @@ TV_ENDPOINT = "https://scanner.tradingview.com/america/scan"
 # requires this marker, so a CDN-cached copy of an OLD script cannot produce an artifact in
 # the old shape (raw.githubusercontent has been measured serving a stale blob for >17
 # minutes after a push). The checker asserts the same string in the artifact footer.
-CONTRACT_VERSION = "bonde-artifact-v6"
+CONTRACT_VERSION = "bonde-artifact-v7"
 # The fetch ladder in the deployed prompt greps for bonde-artifact-v5 until the prompt
 # is re-pointed at v6; the string below keeps the ladder resolving THIS engine.
 # legacy-contract-marker: bonde-artifact-v5
@@ -137,6 +137,9 @@ G = dict(
                              # against +0.65% for the names it keeps - see
                              # docs/IMPROVEMENTS-cron04-2026-12-17-volume-gate-and-down-closes.md
     stop_max_pct=2.5,        # published: stop must not exceed 2.5% loss
+    stop_cap_variant_pct=3.5,  # v7: the EXPERIMENT cap, published beside the 2.5% one
+    series_tol_pct=0.004,    # v7: the two providers must agree on the prior close to
+                             # within max(0.02, 0.4%) or the name is not published
     body_stop_degenerate_pct=0.10,  # a body low within 0.10% of the entry sits ON the entry
     capitulation_mult=1.5,   # flush volume >= 1.5x the 30-session mean = capitulation
     hist_sessions=30,        # settled sessions pulled per symbol
@@ -545,6 +548,19 @@ def evaluate(row, hist):
     return passes, c, m, h
 
 
+def series_seam_ok(implied_prev, prev_close):
+    """True when the scanner's implied prior close and the history series' prior close agree.
+
+    The 5-day-low window comes from the history series and today's low from the scanner, so the
+    two series have to be the SAME series for the comparison to mean anything. When the provider
+    cannot serve the signal session (the live slot, before the close) this is the assertion that
+    stands in for one series: the two closes must agree within max(0.02, 0.4%).
+    """
+    if implied_prev is None or prev_close is None:
+        return False
+    return abs(implied_prev - prev_close) <= max(0.02, prev_close * G["series_tol_pct"])
+
+
 def stop_profile(m, entry):
     """Bonde's stop, the way Bonde actually places it.
 
@@ -616,9 +632,27 @@ def stop_profile(m, entry):
     else:
         stop = round(structural, 2)
         stop_class = "STRUCTURAL" if stop <= bar_low + tol else "BODY_LOW"
+    # --- v7: the STOP VARIANTS (reference only; the headline stop above is the one that
+    # is published as THE stop). stop_uncapped is Bonde's default level with NO 2.5% cap:
+    # the body low when it is a real level, the bar low when the body low sits on the entry
+    # (the only meaningful reference then). stop_cap35 is the same level under a 3.5%
+    # max-loss cap. Both travel with every row so the cap can be MEASURED on the same
+    # book instead of argued about.
+    stop_uncapped = round(body_low if not degenerate else bar_low, 2)
+    stop_uncapped_pct = round((entry - stop_uncapped) / entry * 100.0, 3) if entry else None
+    cap35 = entry * (1 - G["stop_cap_variant_pct"] / 100.0)
+    # A cap TIGHTENS a stop: the level may never sit further than the cap below the entry,
+    # so the capped level is the CLOSER of the two (the higher price).
+    stop_cap35 = round(max(stop_uncapped, cap35), 2)
+    stop_cap35_pct = round((entry - stop_cap35) / entry * 100.0, 3) if entry else None
+
     return dict(
         stop=stop,
         stop_basis=basis,
+        stop_uncapped=stop_uncapped,
+        stop_uncapped_pct=stop_uncapped_pct,
+        stop_cap35=stop_cap35,
+        stop_cap35_pct=stop_cap35_pct,
         body_low=round(body_low, 2),
         body_stop_pct=round(body_pct, 3),
         shadow_stop_pct=round(shadow_pct, 3),
@@ -708,7 +742,8 @@ def run_settled(date_str, bridge, out_dir, dry_run=False):
                             exchange=r.get("exchange"), sector=r.get("sector"),
                             mcap=float(r.get("market_cap_basic") or 0),
                             avg_vol_10d=float(r.get("average_volume_10d_calc") or 0),
-                            change_pct=0.0, m=mm, h=hh, passes=True))
+                            change_pct=0.0, m=mm, h=hh, passes=True,
+                            f1_window_source="provider_same_series"))
     report["candle_gate_survivors"] = len(prelim)
     report["passing"] = len(results)
     for x in results:
@@ -877,16 +912,44 @@ def run(date_str, bridge, out_dir, dry_run=False):
 
     # ---- 5. history-side gates ------------------------------------------------
     tickers = [r["name"] for r, _ in prelim]
-    hist, cand_src_map = fetch_history(tickers, date_str, bridge, sessions=G["hist_sessions"])
+    # v7: the history is fetched INCLUDING the signal session when the provider has one, so
+    # the 5-day-low window and the signal bar can be read off ONE series when that is possible.
+    hist, cand_src_map = fetch_history(tickers, date_str, bridge, sessions=G["hist_sessions"],
+                                       include_today=True)
     # The SOURCE that matters for the artifact is the one that served the PUBLISHED
     # candidates' history. A fallback used only for a name that later failed a gate
     # never reached the artifact and must not label the run degraded.
     results = []
+    seam_mismatch = []
     for r, m in prelim:
         bars = hist.get(r["name"], [])
+        # v7: the provider may carry its OWN bar for the signal session. When it does, the
+        # 5-day-low window and the signal bar come off ONE series. When it does not (the live
+        # slot, before the close) the window is cross-provider, and the SEAM is asserted
+        # instead: the scanner's implied prior close must agree with the history series'
+        # prior close, or the two series are not the same series and the name is NOT published.
+        provider_bar = None
+        if bars and str(bars[-1]["date"]) == date_str:
+            provider_bar = bars[-1]
+            bars = bars[:-1]
         h = history_metrics(bars)
         if h is None:
             continue
+        chg = float(r.get("change") or 0.0)
+        denom = 1.0 + chg / 100.0
+        implied_prev = (float(r["close"]) / denom) if denom else None
+        prev_close = h["close_1d_ago"]
+        if not series_seam_ok(implied_prev, prev_close):
+            seam_mismatch.append(r["name"])
+            continue
+        window_source = "live_bar_seam_asserted"
+        if provider_bar is not None:
+            plo, pl = float(provider_bar["low"]), float(r["low"])
+            if abs(plo - pl) <= max(0.02, pl * 0.01):
+                window_source = "provider_same_series"
+            else:
+                seam_mismatch.append(r["name"])
+                continue
         ok, checks, mm, hh = evaluate(r, h)
         mm["checks"] = checks
         results.append(dict(ticker=r["name"], desc=r.get("description") or r["name"],
@@ -894,7 +957,10 @@ def run(date_str, bridge, out_dir, dry_run=False):
                             mcap=float(r.get("market_cap_basic") or 0),
                             avg_vol_10d=float(r.get("average_volume_10d_calc") or 0),
                             change_pct=float(r.get("change") or 0),
-                            m=mm, h=hh, passes=ok))
+                            m=mm, h=hh, passes=ok,
+                            f1_window_source=window_source))
+    report["series_mismatch"] = sorted(seam_mismatch)
+    report["series_mismatch_count"] = len(seam_mismatch)
     report["history_gate_survivors"] = sum(1 for x in results if x["passes"])
     results = [x for x in results if x["passes"]]
     # RANKING (2026-12-02): VOLUME CONVICTION first, then DCR. Ordered by DCR then ADR the
@@ -938,13 +1004,16 @@ def run(date_str, bridge, out_dir, dry_run=False):
 
 
 CSV_COLS = ["ticker", "company", "exchange", "sector", "signal_session", "entry_price",
-            "stop", "stop_basis", "stop_pct", "stop_class", "stop_capped", "stop_placement",
+            "stop", "stop_basis", "stop_pct",
+            "stop_uncapped", "stop_uncapped_pct", "stop_cap35", "stop_cap35_pct",
+            "stop_class", "stop_capped", "stop_placement",
             "body_low", "body_stop_pct", "shadow_stop_pct", "body_stop_degenerate",
             "bar_low", "bar_high", "stop_vs_bar_low_pct", "bar_low_vs_entry_pct",
             "invalidation_level",
             "open", "high", "low", "close", "volume",
             "dcr", "body_ratio", "body_dir", "lower_shadow", "upper_shadow", "tail_ratio", "tail_in_3to5",
-            "adr_pct", "drop_days", "chg_1d_pct", "chg_3d_pct", "chg_20d_pct", "low_5_prev",
+            "adr_pct", "drop_days", "chg_1d_pct", "chg_3d_pct", "chg_20d_pct",
+            "low_5_prev", "low_4_prev", "f1_window_source",
             "market_cap", "avg_vol_30d", "vol_vs_30d_avg_pct", "capitulation", "day_tag",
             "gate_f1_5day_low", "gate_f2_dcr",
             "gate_f3_shadow_gt_body", "gate_f3b_hammer", "gate_f3c_small_body",
@@ -965,6 +1034,8 @@ def write_csv(path, results, report):
                 raise ValueError(f"{x['ticker']}: unknown capitulation {x['capitulation']!r}")
             w.writerow([x["ticker"], x["desc"], x["exchange"], x["sector"], report["date"],
                         x["entry"], x["stop"], x["stop_basis"], x["stop_pct"],
+                        x["stop_uncapped"], x["stop_uncapped_pct"],
+                        x["stop_cap35"], x["stop_cap35_pct"],
                         x["stop_class"], "yes" if x["stop_capped"] else "no",
                         x["stop_placement"],
                         x["body_low"], x["body_stop_pct"], x["shadow_stop_pct"],
@@ -983,7 +1054,9 @@ def write_csv(path, results, report):
                         round((m["close"] / h["close_1d_ago"] - 1) * 100, 2),
                         round((m["close"] / h["close_3d_ago"] - 1) * 100, 2),
                         round((m["close"] / h["close_20d_ago"] - 1) * 100, 2),
-                        round(h["low_5_prev"], 4), int(x["mcap"]), int(h["avg_vol_30d"]),
+                        round(h["low_5_prev"], 4), round(h["low_4_prev"], 4),
+                        x.get("f1_window_source", ""),
+                        int(x["mcap"]), int(h["avg_vol_30d"]),
                         ("" if x["vol_vs_30d_avg_pct"] is None else x["vol_vs_30d_avg_pct"]),
                         x["capitulation"],
                         "Day 1 (signal is the current session)", c["f1_5day_low"], c["f2_dcr"],
@@ -1059,10 +1132,11 @@ def _md_candidates_table(results):
     """One table, one row per name — every gate/metric/stop column the contract requires."""
     out = []
     A = out.append
-    A("| Ticker | Company | Entry | Stop | Stop % | Stop class | Stop basis | Body low | "
+    A("| Ticker | Company | Entry | Stop | Stop % | Stop uncapped | Stop @3.5% | Stop class | "
+      "Stop basis | Body low | "
       "Bar low | Bar high | Stop vs bar low | DCR | Body | Body dir | Lower shdw | Tail | ADR | "
       "Drop days | 1-day chg | Vol vs 30d avg | Capitulation | Mkt cap |")
-    A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for x in results:
         m, h = x["m"], x["h"]
         tail = "inf" if m["tail_ratio"] == float("inf") else f"{m['tail_ratio']:.2f}x"
@@ -1075,7 +1149,8 @@ def _md_candidates_table(results):
         if x.get("stop_capped"):
             basis += "+cap"
         A(f"| **{x['ticker']}** | {x['desc']} | **{x['entry']:.2f}** | {x['stop']:.2f} | "
-          f"{x['stop_pct']:.2f}% | `{x['stop_class']}` | {basis} | {x['body_low']:.2f} | "
+          f"{x['stop_pct']:.2f}% | {x['stop_uncapped']:.2f} | {x['stop_cap35']:.2f} | "
+          f"`{x['stop_class']}` | {basis} | {x['body_low']:.2f} | "
           f"{m['low']:.2f} | {m['high']:.2f} | "
           f"{svbl} | {m['dcr']:.3f} | {m['body_ratio']:.3f} | "
           f"{'GREEN' if m['close'] >= m['open'] else 'RED'} | "
@@ -1130,7 +1205,8 @@ def write_md(path, results, report, bridge):
       "above with one block per promoted name:_")
     A("")
     A("```")
-    A("### ✅ IDEA 1 — TICKER (Company) · entry X.XX · stop Y.YY (-2.50%) · stop_class "
+    A("### ✅ IDEA 1 — TICKER (Company) · entry X.XX · stop Y.YY (-2.50%) · "
+      "stop_uncapped Z.ZZ · stop@3.5% W.WW · stop_class "
       "NOISE_BREACH · vol 63% of 30d avg (LOW_VOLUME) · Day 1")
     A("**Catalyst:** <named, dated>")
     A("**Invalidated if** <price> closes below <level> / <named event> does not happen by <date>.")
@@ -1242,6 +1318,21 @@ def write_md(path, results, report, bridge):
       "the 2.5% max-loss cap bound the stop; `NO_LEGAL_STOP` = no stop Bonde's rule accepts, so "
       "the name is not a trade. `stop_vs_bar_low_pct` is signed: positive = the stop is ABOVE the "
       "bar low (inside the bar).")
+    A("- **The 5-day-low window is ONE series (v7, 2026-12-18).** The window (the prior four "
+      "settled sessions' lows) and the signal bar are read off the same provider's series when "
+      "the provider carries the session's own bar; when it does not (the live slot, before the "
+      "close) the seam is ASSERTED instead - the scanner's implied prior close must agree with "
+      "the history series' prior close within max(0.02, 0.4%), and a name that disagrees is "
+      "NOT published. Measured 2026-12-17 across 786 names: the scanner and an independent "
+      "settled series agree on 99.6% of them; the exceptions are corporate actions and stale "
+      "prints, exactly the cases where a mixed-series 5-day low is meaningless. `low_4_prev` "
+      "(the window the gate uses) and `low_5_prev` (the five-session minimum) are both "
+      "published, and `f1_window_source` says which series each row was judged on.")
+    A("- **The stop travels with its two VARIANTS (v7, 2026-12-18).** `stop` is THE stop - "
+      "Bonde's rule with the 2.5% max-loss cap. `stop_uncapped` is his default level with no "
+      "cap (the body low, or the bar low when the body low sits on the entry), and "
+      "`stop_cap35` is the same level under a 3.5% cap. Both are reference-only: they exist so "
+      "the cap can be MEASURED on the same book instead of argued about.")
     A("- **The stop rule is Bonde's, not the house's.** His default is the **low of the candle "
       "body** of the signal day; the shadow (bar) low is his explicitly sanctioned ALTERNATIVE "
       "and is legal only when it is within 2.5% of the purchase price. So the body low is used "
@@ -1278,6 +1369,14 @@ def write_md(path, results, report, bridge):
           f"candidate (the day-alignment check resolved against shibui's latest settled close) |")
     A("| market-recap (bridge) | market state / index backdrop | not used by this screen \u2014 "
       "the day-alignment proof is the TradingView + shibui pair |")
+    mm_n = report.get("series_mismatch_count", 0)
+    if mm_n:
+        A(f"| series seam (v7) | scanner close vs history series | **{mm_n} name(s) withheld** "
+          f"({', '.join((report.get('series_mismatch') or [])[:10])}) - the two series disagree "
+          f"on the prior close, so their 5-day-low window is not comparable |")
+    else:
+        A("| series seam (v7) | scanner close vs history series | ok - every published name's "
+          "prior close agrees across the two series |")
     if fb_tickers:
         A("")
         A(f"_history note: {len(fb_tickers)} ticker(s) had no shibui history and were served by the "

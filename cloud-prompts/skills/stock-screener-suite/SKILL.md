@@ -1280,7 +1280,7 @@ plus his Playbook and the BreakoutsHappen write-up of the same workflow:
 
 | # | Criterion | SQL form |
 |---|---|---|
-| 1 | **5-day low** — "stock making 5 day low" | `low <= MIN(low, last 5 rows)` |
+| 1 | **5-day low** — "stock making 5 day low". The gate compares TODAY's low with the minimum low of the **prior four settled sessions** (a five-session window). **v7 (2026-12-18): the window and the signal bar are read off ONE series.** The history is fetched INCLUDING the signal session when the provider has one; when it does not (the live slot, before the close) the seam is ASSERTED instead — the scanner's implied prior close must agree with the history series' prior close within max(0.02, 0.4%), and a name that disagrees is NOT published. Measured 2026-12-17 across 786 names: the scanner and an independent settled series agree on 99.6%; the exceptions are corporate actions and stale prints — exactly the cases where a mixed-series 5-day low is meaningless. `low_4_prev` (the window the gate uses), `low_5_prev` (the five-session minimum) and `f1_window_source` (`provider_same_series` / `live_bar_seam_asserted`) are published on every row | `low <= MIN(low, prior 4 settled sessions)`, one series, seam asserted |
 | 2 | **Close in the top 40% of the day's range** — published `(c-l)/(h-l) >= .6` | `DCR = (close - low) / (high - low) >= 0.60` |
 | 3 | **Lower shadow longer than the body** — published `(o-l) > (c-o)` | `(open - low) > (close - open)` |
 | 3b | **Hammer** — "a long, well-defined lower shadow and a small body" | `lower_shadow >= 2 * upper_shadow`, where `lower_shadow = LEAST(open,close) - low` and `upper_shadow = high - GREATEST(open,close)` |
@@ -1293,6 +1293,7 @@ plus his Playbook and the BreakoutsHappen write-up of the same workflow:
 | 8 | **Long-term trend** — exhaustion at support, NOT long-term downtrend | `close >= close_20d_ago * 0.92` (20 sessions back, not 21) |
 | 9 | **At most 2 consecutive down closes into the signal bar** (2026-12-17, contract v6) — three down closes in a row is a SLIDE, not an exhaustion: the reversal bar has to turn AFTER a washout, not inside one. Measured over 65 rebuilt sessions (2026-09-16 → 2026-12-16), scored on Bonde's own stop rule: the names it removes average **+0.27% at T+5** (CI [-0.71, +1.52]) against **+1.22%** (CI [+0.10, +2.52]) for the names it keeps, and they are stopped out on day 1 **68.0%** of the time against **49.0%** for the kept book | `drop_days <= 2` (consecutive down closes ending on the signal bar) |
 | S | **Stop** — Bonde's rule (2026-11-12): the **low of the candle body** is the default; the signal bar's LOW is his sanctioned **alternative**, legal only when it is within 2.5% of the entry. A body low that sits ON the entry (≤ 0.10% below it) is degenerate → use the bar low; a bar low more than 2.5% away is NOT a legal stop → the body low stands. Stop goes in the NEXT MORNING | `CASE WHEN (entry - LEAST(open,close))/entry*100 <= 0.10 THEN (low IF (entry-low)/entry*100 <= 2.5 ELSE NO_LEGAL_STOP) ELSE LEAST(open,close) END` |
+| S2 | **Stop variants** (v7, 2026-12-18) — `stop` is THE stop (Bonde's rule with the 2.5% max-loss cap). `stop_uncapped` is his default level with NO cap (the body low, or the bar low when the body low sits on the entry) and `stop_cap35` is the same level under a **3.5%** cap. Both are **reference-only**: they travel with every row so the cap can be MEASURED on the same book instead of argued about. The checker re-derives both from the published fields | `stop_uncapped = body_low` (or `bar_low` when degenerate); `stop_cap35 = MAX(stop_uncapped, entry * 0.965)` (a cap TIGHTENS a stop, so the level is the closer of the two) |
 | V | **Volume conviction** (2026-12-02, contract v5) — the session must trade at least its own 30-session average volume, and the candidates are **RANKED** by that ratio. Measured over 53 sessions (2026-09-16 → 2026-11-30), traded on Bonde's own stop rule, this lifted the 5-day mean from +0.18% (95% CI [-0.24, +0.67], indistinguishable from zero) to +0.70% ([+0.02, +1.51]) | `volume >= 1.0 * avg_vol_30d` |
 | U | **Universe** — NYSE/NASDAQ/AMEX, market_cap > $5B (proxy for institutional ownership ≥ 1,000 funds; shibui does not expose `institutional_holders_count`), avg_vol_30d > 1M | |
 
@@ -1360,6 +1361,28 @@ re-tested at the same time and **stays** (dropping it costs 44 points of T+5 mea
 day-1 stop-outs from 49.0% to 64.0%), and the ADR floor **stays at 2%** (putting it back to 3%
 on top of the new gate gives +1.43% on 32 trades with a CI of [-0.05, +3.29] — no better than
 noise).
+**WHAT CHANGED ON 2026-12-18 (contract v7) — the STOP travels with its variants, and the 5-day-low
+window is read off ONE series.**
+
+Two structural changes, both published as fields so they can be checked rather than believed:
+
+1. **STOP VARIANTS.** `stop` is still THE stop — Bonde's rule with the 2.5% max-loss cap — but
+   every row now also carries `stop_uncapped` (his default level with NO cap: the body low, or
+   the bar low when the body low sits on the entry) and `stop_cap35` (the same level under a
+   **3.5%** cap). They are reference-only; they exist so the 2.5% cap can be MEASURED on the
+   same book instead of argued about. The checker re-derives both from the published fields
+   (`stop_uncapped` must equal the published body low, or the bar low when the body low is
+   degenerate; `stop_cap35` must equal `MIN(stop_uncapped, entry * 0.965)`), so a variant that
+   contradicts the row is rejected.
+2. **A ONE-SERIES 5-day-low window, and an ASSERTED seam.** The history is now fetched
+   *including* the signal session when the provider has one, so the signal bar and the four-session
+   window can come off the same series. When the provider has no bar for the live session (the
+   15:40 slot), the seam is asserted instead: the scanner's implied prior close must agree with
+   the history series' prior close within max(0.02, 0.4%), and a name that disagrees is **not
+   published**. Measured 2026-12-17 across 786 names: the scanner and an independent settled
+   series agree on **99.6%**; the exceptions are corporate actions and stale prints — exactly the
+   cases where a mixed-series 5-day low is meaningless. `low_4_prev` (the window the gate uses),
+   `low_5_prev` (the five-session minimum) and `f1_window_source` travel on every row.
 **What did NOT change, and why.** The long-term-trend gate (criterion 8) is untouched:
 relaxing it admits names whose AVERAGE return looks better, but 75% of them are stopped
 out on day 1 (vs 61% for the passers), so it does not pay on its own. The tight body-low
@@ -1566,12 +1589,12 @@ for U in \
   "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/tools/reversal_bullish.py" \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/tools/reversal_bullish.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$S.tmp" "$U" 2>/dev/null
-  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[56]' "$S.tmp" 2>/dev/null; then
+  if [ -s "$S.tmp" ] && grep -qE 'bonde-artifact-v[567]' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[56]' "$S"; then
+if [ ! -s "$S" ] || ! grep -qE 'bonde-artifact-v[567]' "$S"; then
   echo "reversal_bullish.py: UNAVAILABLE (no copy of the script carrying the current artifact contract)"
   echo "no artifact; no push"
   exit 1
@@ -1773,7 +1796,8 @@ columns beyond the existing ones:
 bar_low, bar_high, stop_vs_bar_low_pct, bar_low_vs_entry_pct, stop_class, stop_capped,
 vol_vs_30d_avg_pct, capitulation, invalidation_level,
 body_low, body_stop_pct, shadow_stop_pct, body_stop_degenerate, stop_placement,
-body_dir, drop_days
+body_dir, drop_days,
+stop_uncapped, stop_cap35, low_4_prev, f1_window_source
 ```
 
 `drop_days` is the number of CONSECUTIVE down closes ending on the signal bar (contract v6,
@@ -1812,12 +1836,12 @@ for U in \
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$C.tmp" "$U" 2>/dev/null
   fi
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -qE 'bonde-artifact-v[56]' "$C.tmp" 2>/dev/null; then
+     && grep -qE 'bonde-artifact-v[567]' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -qE 'bonde-artifact-v[56]' "$C" 2>/dev/null; then
+if [ ! -s "$C" ] || ! grep -qE 'bonde-artifact-v[567]' "$C" 2>/dev/null; then
   echo "check_bonde_artifact.py: UNAVAILABLE (no copy carrying the current contract marker) - do NOT publish an artifact that was not gated"
   exit 1
 fi
@@ -1832,9 +1856,11 @@ row of both files, that every promoted idea states its stop class and its invali
 test, that every non-promoted candidate is accounted for, that no marker survived, and that
 the artifact carries the current contract marker (`bonde-artifact-v6` — a missing marker
 means a stale copy of the script produced it; re-fetch and re-run), that NO artifact built
-under a superseded marker (v3/v4/v5) passes a v6 gate, and that **every published candidate
-row satisfies the v6 membership gates** — a green body (`close >= open`), ADR ≥ 2%,
-`vol_vs_30d_avg_pct` ≥ 100, DCR ≥ 0.60, body ratio ≤ 0.30 and `drop_days` ≤ 2. Those are the rules that
+under a superseded marker (v3/v4/v5/v6) passes a v7 gate, and that **every published candidate
+row satisfies the v7 membership gates** — a green body (`close >= open`), ADR ≥ 2%,
+`vol_vs_30d_avg_pct` ≥ 100, DCR ≥ 0.60, body ratio ≤ 0.30, `drop_days` ≤ 2, the two stop
+variants re-derivable from the published fields, the 5-day-low window consistent
+(`low_4_prev` ≥ `low_5_prev`) and `f1_window_source` present. Those are the rules that
 decide who is in the candidate set, so the checker is where that is proved, not assumed. It exits 1 and prints
 each failure. **If it fails, fix the artifact and run it again — do not report a clean run
 over a failing check.** Do not eyeball these things; the 2026-11-03 artifact looked fine
