@@ -729,3 +729,40 @@ count alone is a valid cross-check: passing those names with `short_pct_float = 
 to **119 of 119 (100%)**, and SMMT (ratio 0.97) and RUM (0.79) both come back AGREE. The
 rule for the parser: require `shortInterest`; treat a non-numeric `shortFloat` as "no float
 percentage at the source", NOT as "no figure".
+
+### 12.1 shibui throttles with HTTP 429 + `Retry-After` — a paging bug can lock the IP for ~49 minutes
+
+Measured 2026-12-19 (fire of cron #06): the shibui server enforces a **200-row result ceiling**
+(>200 rows in the response is a hard error) AND a per-egress **429 with `retry-after: 2943`**
+after a burst of calls. A paging loop written as "keep going while the CUMULATIVE row count is
+>= cap" instead of "keep going while the PAGE returns exactly `cap` rows" turned a four-call
+fetch into ~280 calls, and the server then refused every subsequent query with an EMPTY body
+(HTTP 429, `content-length: 0`) for ~49 minutes — including the enrichment pull, which is the
+last thing the run needs.
+
+Rules for the next run:
+
+- **Stop when the PAGE is short.** A page smaller than the cap means the branch is exhausted;
+  the cumulative count is never the loop condition.
+- **Read the 429, not the empty body.** `curl -D` shows `HTTP/2 429` with `retry-after`; the
+  bridge's `unparseable_response` with `raw: ""` IS a rate limit, not a missing source and not
+  a broken query. `mcp_bridge.py` swallows the status, so probe with a raw `curl -i` when
+  every query suddenly fails at once.
+- **Pull the ENRICHMENT leg before the big screen pulls, or make it a separate, retryable
+  step.** When the enrichment query was finally refused, the fallback that saved the run was the
+  **market-recap `price_history` pack** (Yahoo-sourced daily OHLCV, batched 40 symbols per
+  call, 120 sessions for 208 symbols in 6 calls): it yields the same three numbers the engine
+  needs — 30-bar ADVol, close, close 30 bars ago — with full coverage, and it is a DIFFERENT
+  egress, so a shibui 429 does not touch it.
+- **A fallback changes the artifact's provenance, so publish it.** The engine's source-health
+  table claims shibui for the enrichment leg; when a fallback supplies those numbers, the row
+  has to name the source that actually answered (and the failed leg has to be named as
+  `failed:429 rate-limited`). The 2026-12-19 artifacts publish both rows.
+
+### 12.2 the 200-row ceiling applies to AGGREGATE queries too — scope them to the names you need
+
+A shape/enrichment query over "every symbol in the last 90 days" returns ~10,000 rows and is
+REJECTED ("Query returned 10392 rows, exceeding the 200-row limit"). Scoping the same query with
+`symbol IN (<the names this run needs>)` returns one row per name, so 208 names page in two
+calls. The general form: **aggregate over the universe in a sub-query, but page the RESULT over
+the names you will publish.**
