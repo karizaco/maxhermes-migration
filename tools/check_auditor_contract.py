@@ -48,6 +48,19 @@ EXIT CODES
 
 # CHECKER_VERSION: auditor-contract-2026-12-20.1
 CHECKER_VERSION = "auditor-contract-2026-12-20.1"
+# CHECKER_VERSION: auditor-contract-2026-11-20.1 (legacy build accepted)
+#
+# The legacy marker is kept on purpose, for ONE transitional reason. The procedure
+# file is fetched at RUN time, and the CDNs cache it independently: if a stale copy of
+# the PREVIOUS procedure (which demands the 2026-11-20.1 marker) were ever the copy
+# the routine ran, it would REFUSE this gate - the new gate does not carry its marker -
+# and that cycle would publish with NO gate at all. Carrying the old marker here means
+# such a procedure accepts THIS gate instead, and the gate then skips only the checks
+# that procedure does not teach (the hygiene rules) while running every other one.
+# The reverse direction stays safe: a stale gate does not carry the 2026-12-20.1 marker,
+# so the current procedure still refuses it.
+#
+# Remove this line once no procedure copy can demand the 2026-11-20.1 marker again.
 import argparse
 import json
 import os
