@@ -1,5 +1,5 @@
 {
-  "contract_version": "auditor-contract-v3",
+  "contract_version": "auditor-contract-v4",
   "_note": "THE contract for cron #90 (delivery-auditor). One file, shared by three consumers: the prompt (which fetches it at RUN time and applies it), tools/check_auditor_contract.py (the gate that validates a produced status.json + digest), and tools/test_auditor_contract.py (the fault injections). A contract that lives only in prose is a claim; a contract that lives here and is asserted is a contract. The prompt also carries a COMPACT INLINE COPY of the cause vocabulary and the state list as a fallback for a failed fetch - tools/check_auditor_contract.py --prompt parses that copy out of the prompt and FAILS if it disagrees with this file, so the fallback can never silently drift.",
   "states": {
     "delivered": "The artifact exists on origin/main and was byte-verified.",
@@ -164,8 +164,34 @@
     "_line_cap_note": "The cap of 8 lines covers the FRAMING (summary, push, errors). The per-item lines - one per gap, per skip, per roster gap, per dead streak - are additional and are NEVER merged, truncated or dropped: a routine with a gap is worth more than the line budget. This is how the format already behaved once a run had more than four gaps.",
     "_parity_note": "These templates are asserted VERBATIM against the deployed prompt by tools/check_auditor_contract.py. The prompt owns the reply format; the procedure file owns the method. If they ever disagree, the PROMPT wins."
   },
+  "reply_hygiene": {
+    "detail_max_chars": 480,
+    "_detail_max_chars_note": "The DETAIL on a published gap line is the EVIDENCE, and evidence is short. 480 characters is the ceiling: enough for what happened, the quoted evidence, whether the fire ever started, and how many audits have reported it - and nothing else. The full account lives in the STATUS FILE's gap detail, which is the audit's own record and is not length-capped. Measured 2026-12-18: a six-gap digest carried ~1,200 characters per line (~7 KB of prose) and the operator had to read 7 KB to learn that six routines needed attention.",
+    "status_detail_max_chars": 4000,
+    "_status_detail_max_chars_note": "The status file's gap detail is the FULL account and is the archive of record, but it is still bounded: 4,000 characters is far more than any one finding has needed. A bound here is a guard against a runaway, not a budget.",
+    "forbidden_detail_patterns": [
+      {
+        "id": "placeholder_clock",
+        "pattern": "\\b\\d{1,2}:(?:[0-9]{0,1}[xX*?]{1,2}|[0-9]{2}[xX*?])\\b",
+        "why": "a clock-shaped token with a placeholder character where a digit belongs (07:1x, 07:2x, 07:xx, 07:23x) is an UNMEASURED time - the audit published one of these on 2026-12-18 and no reader could tell it from a measurement. A real time (07:23) and a real UTC stamp (T07:23:45Z) do not match"
+      },
+      {
+        "id": "placeholder_date",
+        "pattern": "\\b\\d{4}-\\d{2}-(?:[0-9]{0,1}[xX*?]{1,2}|[0-9]{2}[xX*?])\\b",
+        "why": "the same mistake in a date (2026-12-1x, 2026-12-xx) - a date-shaped token with a placeholder character where a digit belongs is not a date"
+      }
+    ],
+    "_forbidden_note": "A PLACEHOLDER in the evidence is worse than no evidence: it reads as a measurement and it is not one. Every timestamp published must be a MEASURED one. The two patterns above are the shapes the fleet actually emitted; the id is what the failure message names.",
+    "detail_must_be_excerpt_of_status": true,
+    "_excerpt_note": "The published detail must be a VERBATIM EXCERPT of the status file's gap detail for the same gap. The operator reads the digest; the archive holds the account. If the digest may paraphrase the record, the two can drift and the operator is reading a story the audit never measured.",
+    "no_prose_lines": true,
+    "_no_prose_note": "The reply is machine-read: every non-blank line must be one of the contract's line templates (audit / gap / skipped / roster_gap / streak / push / errors), and the FIRST line must be the audit summary. A prose opener - 'Audit complete. Six gaps...' - is not one of those lines, and it makes every audit's first line differ from the last.",
+    "first_line_must_be_summary": true,
+    "requires_procedure_version": "2026-12-20.1",
+    "_requires_procedure_version_note": "The rules above are METHOD rules: they live in the procedure file, which the routine fetches at RUN time, so they land on the next fire with no prompt change. The gate must not enforce a rule the fetched procedure does not yet teach - during the window where the procedure is stale and the contract is fresh, enforcing it would fail an audit for something the routine was never told. The gate therefore compares the procedure's own PROCEDURE_VERSION against this one and SKIPS the hygiene checks while the procedure is older."
+  },
   "status_schema": {
-    "version": 2,
+    "version": 3,
     "required_top_level": [
       "audit_date_et",
       "audit_run_et",
@@ -187,7 +213,8 @@
       "label",
       "cause",
       "gap_age_hours",
-      "streak"
+      "streak",
+      "detail"
     ],
     "skipped_fields": [
       "routine",
@@ -211,7 +238,8 @@
       "gaps_found",
       "failed_no_repo",
       "skipped_no_token"
-    ]
+    ],
+    "_gap_detail_note": "Every gap carries a 'detail': the FULL account of what happened, kept in the audit's own record. The published gap line carries an EXCERPT of it (reply_hygiene.detail_must_be_excerpt_of_status) - so the record is never the shorter of the two."
   },
   "artifact_health": {
     "rule": "'delivered' means the artifact is on the branch AND is a real artifact, not a stub. The metrics script reports health per artifact: size, line count and degraded markers (fetch_failed / PROCEDURE_FETCH_FAILED / skill_fetch_failed / prompt_blocks_fetch_failed). A degraded artifact is published as a 'present_but_empty' gap with cause=push_failure (the push landed a stub, not the artifact) and the routine's state stays 'delivered' - the file DID land, so the headline 'missing' count is unaffected.",

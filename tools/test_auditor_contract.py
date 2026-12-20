@@ -63,13 +63,18 @@ STATUS = {
     ],
     "gaps": [
         {"routine": "25-ntrt-gap-brief-daily", "path": "ntrt/2026-11-02.md",
-         "label": "MISSING", "cause": "platform_500", "gap_age_hours": 18.4, "streak": 1},
+         "label": "MISSING", "cause": "platform_500", "gap_age_hours": 18.4, "streak": 1,
+         "detail": "the 09:00 ET fire died with a platform 500 before writing; rebuilt "
+                   "2026-11-03 03:21 ET from the archival sources"},
         {"routine": "20-eod-watchlist-csv-snapshot", "path": "us-eod/2026-11-02.csv",
          "label": "reconstructed", "cause": "delayed_replay", "gap_age_hours": 20.2,
-         "streak": 1},
+         "streak": 1,
+         "detail": "delayed replay, rebuilt 2026-11-03 03:48 ET from the TradingView scanner"},
         {"routine": "26b-agentic-pre-market-brief-refresh",
          "path": "daily-briefs/2026-11-02-pre-market-refresh.md",
-         "label": "stalled", "cause": "quota_2056", "gap_age_hours": 26.1, "streak": 0},
+         "label": "stalled", "cause": "quota_2056", "gap_age_hours": 26.1, "streak": 0,
+         "detail": "the 09:20 ET fire was rejected on the Token Plan 5-hour window (2056) and "
+                   "resumed in place; the artifact landed 1284 min after its schedule"},
     ],
     "routines": {
         "25-ntrt-gap-brief-daily": {"routine": "25-ntrt-gap-brief-daily",
@@ -237,7 +242,8 @@ def main():
         s["gaps"].append({"routine": "92a-preopen-catalyst-capture",
                           "path": "preopen-feed/2026-11-03-0830.jsonl",
                           "label": "MISSING", "cause": "never_fired",
-                          "gap_age_hours": 6.5, "streak": 1})
+                          "gap_age_hours": 6.5, "streak": 1,
+                          "detail": "the artifact was not published as the routine intended"})
         s["missing"] = 2
         digest[0] = digest[0].replace("missing=1", "missing=2")
     expect_catch(tmp, "a routine that skipped by design is never MISSING is caught",
@@ -348,7 +354,8 @@ def main():
     st["gaps"].append({"routine": "15-earnings-reaction-scanner",
                        "path": "earnings/2026-11-02-reactions.md",
                        "label": "present_but_empty", "cause": "push_failure",
-                       "gap_age_hours": 18.4, "streak": 0})
+                       "gap_age_hours": 18.4, "streak": 0,
+                       "detail": "the artifact was not published as the routine intended"})
     dg = dg.replace("push: ok (verified)",
                     "gap: 15-earnings-reaction-scanner present_but_empty "
                     "earnings/2026-11-02-reactions.md — cause=push_failure age_h=18.4 — "
@@ -361,7 +368,8 @@ def main():
         s["gaps"].append({"routine": "25-ntrt-gap-brief-daily",
                           "path": "ntrt/2026-11-02.md",
                           "label": "present_but_empty", "cause": "push_failure",
-                          "gap_age_hours": 18.4, "streak": 1})
+                          "gap_age_hours": 18.4, "streak": 1,
+                          "detail": "the artifact was not published as the routine intended"})
     expect_catch(tmp, "a degraded artifact on a MISSING routine is caught",
                  stub_on_a_missing_routine, "C18")
 
@@ -374,7 +382,8 @@ def main():
         s["gaps"].append({"routine": "25-ntrt-gap-brief-daily",
                           "path": "ntrt/2026-11-02.md",
                           "label": "present_but_empty", "cause": "push_failure",
-                          "gap_age_hours": 18.4, "streak": 1})
+                          "gap_age_hours": 18.4, "streak": 1,
+                          "detail": "the artifact was not published as the routine intended"})
     expect_catch(tmp, "a routine published as both present_but_empty and MISSING is caught",
                  stub_double_reported, "C18")
 
@@ -481,6 +490,208 @@ def main():
     record(all({"quota_2056", "quota_2067"} <= set(lc.get(lbl) or [])
                for lbl in ("stalled", "MISSING", "reconstructed", "never_delivered")),
            "the two Token Plan wall causes have the same label set")
+
+    # --- 2c. the REPLY HYGIENE dimension (D11-D15, C22) -------------------------
+    # Measured 2026-12-18: the audit published six gap lines of ~1,200 characters each
+    # (~7 KB of prose), opened with a prose sentence that is not part of the contract,
+    # and carried the timestamp "07:1x ET" - a shape that reads as a measurement and is
+    # not one. Every gap carried a valid cause and a valid age, so the contract was
+    # SATISFIED and the output was still bad. These checks are what makes the format
+    # self-enforcing instead of relying on the auditor's discipline at 07:00.
+    #
+    # They are METHOD rules, so the gate enforces them only when the fetched procedure
+    # teaches them - hence the procedure file in every call below.
+
+    proc = ROOT / "cloud-prompts" / "_shared" / "auditor-procedure.md"
+    proc_text = proc.read_text(encoding="utf-8") if proc.exists() else ""
+    pproc = tmp / "procedure.md"
+    pproc.write_text(proc_text, encoding="utf-8")
+
+    # the contract-shaped audit with the procedure in place still PASSES
+    rc, detail = run_checker(tmp, copy.deepcopy(STATUS), DIGEST, tasks=copy.deepcopy(TASKS),
+                              procedure=str(pproc))
+    record(rc == 0, "the contract-shaped audit passes the gate with the procedure in place",
+           detail)
+
+    def hygiene(mutate):
+        st = copy.deepcopy(STATUS)
+        dg = [DIGEST]
+        mutate(st, dg)
+        return run_checker(tmp, st, dg, tasks=copy.deepcopy(TASKS), procedure=str(pproc))
+
+    # --- D11: the published detail is bounded -----------------------------------
+    def long_detail(s, digest):
+        long = ("the 09:00 ET fire died with a platform 500 before writing; " * 12).strip()
+        s["gaps"][0]["detail"] = long
+        digest[0] = digest[0].replace(
+            "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+            long)
+    rc, detail = hygiene(long_detail)
+    record(rc != 0 and "D11" in detail,
+           "a gap line whose detail runs past the contract's bound is caught", detail)
+
+    # --- D12: a placeholder where a measurement belongs --------------------------
+    def placeholder_clock(s, digest):
+        s["gaps"][0]["detail"] = ("the 09:00 ET fire died at 07:1x ET before writing; "
+                                  "rebuilt 2026-11-03 03:21 ET")
+        digest[0] = digest[0].replace(
+            "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+            "the 09:00 ET fire died at 07:1x ET before writing; rebuilt 2026-11-03 03:21 ET")
+    rc, detail = hygiene(placeholder_clock)
+    record(rc != 0 and "D12" in detail,
+           "a placeholder timestamp in the published detail is caught", detail)
+
+    def placeholder_in_status(s, digest):
+        # the PLACEHOLDER is only in the status file's detail (the archive), not in the
+        # published line: the check must look at BOTH, because the archive is what a
+        # later audit carries forward.
+        s["gaps"][0]["detail"] = ("the 09:00 ET fire died at 07:0x ET before writing; "
+                                  "rebuilt 2026-11-03 03:21 ET")
+    rc, detail = hygiene(placeholder_in_status)
+    record(rc != 0 and "D12" in detail,
+           "a placeholder timestamp in the STATUS FILE's detail is caught", detail)
+
+    def placeholder_date(s, digest):
+        s["gaps"][0]["detail"] = ("the 09:00 ET fire died before writing; re-measured today "
+                                  "(2026-11-0x) the path is still absent")
+        digest[0] = digest[0].replace(
+            "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+            "the 09:00 ET fire died before writing; re-measured today (2026-11-0x) the path "
+            "is still absent")
+    rc, detail = hygiene(placeholder_date)
+    record(rc != 0 and "D12" in detail,
+           "a placeholder date in the published detail is caught", detail)
+
+    # --- D13: the published detail is an excerpt of the record -------------------
+    def paraphrase(s, digest):
+        s["gaps"][0]["detail"] = "the 09:00 ET fire died with a platform 500 before writing"
+        digest[0] = digest[0].replace(
+            "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+            "the fire died with a platform 500 before writing")
+    rc, detail = hygiene(paraphrase)
+    record(rc != 0 and "D13" in detail,
+           "a published detail that PARAPHRASES the record instead of quoting it is caught",
+           detail)
+
+    # --- D14/D15: the reply is machine-read -------------------------------------
+    def prose_opener(s, digest):
+        digest[0] = "Audit complete. Three findings.\n" + digest[0]
+    rc, detail = hygiene(prose_opener)
+    record(rc != 0 and ("D14" in detail or "D15" in detail),
+           "a prose opener before the summary line is caught", detail)
+
+    def prose_trailer(s, digest):
+        digest[0] = digest[0].rstrip("\n") + "\nHope this helps!\n"
+    rc, detail = hygiene(prose_trailer)
+    record(rc != 0 and "D14" in detail,
+           "a prose line after the errors line is caught", detail)
+
+    # --- C22: the status file holds the account --------------------------------
+    def no_status_detail(s, digest):
+        del s["gaps"][0]["detail"]
+    rc, detail = hygiene(no_status_detail)
+    record(rc != 0 and ("C22" in detail or "C03" in detail),
+           "a status gap with no detail is caught", detail)
+
+    def empty_status_detail(s, digest):
+        s["gaps"][0]["detail"] = "   "
+    rc, detail = hygiene(empty_status_detail)
+    record(rc != 0 and "C22" in detail,
+           "a status gap with a blank detail is caught", detail)
+
+    # --- the checks are SKIPPED when the procedure does not teach them ----------
+    # A gate that inspects zero files must SAY SO. The 2026-12-18 audit ran against a
+    # procedure that predates these rules, so the gate must not fail it for breaking
+    # them - and it must not report "clean" as if it had checked them either.
+    stale_proc = tmp / "procedure-stale.md"
+    stale_proc.write_text(proc_text.replace("AUDITOR-REPLY-HYGIENE-V1\n", "", 1)
+                          .replace("PROCEDURE_VERSION: 2026-12-20.1",
+                                   "PROCEDURE_VERSION: 2026-11-22.1", 1),
+                          encoding="utf-8")
+    st = copy.deepcopy(STATUS)
+    st["gaps"][0]["detail"] = "x" * 900
+    dg = [DIGEST.replace(
+        "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+        "y" * 900)]
+    rc, detail = run_checker(tmp, st, dg, tasks=copy.deepcopy(TASKS),
+                              procedure=str(stale_proc))
+    record(rc == 0, "a stale procedure (which does not teach the hygiene rules) is SKIPPED, "
+                     "not failed", detail)
+
+    rc2, detail2 = run_checker(tmp, copy.deepcopy(STATUS), DIGEST,
+                               tasks=copy.deepcopy(TASKS), procedure=str(stale_proc))
+    record(rc2 == 0, "the hygiene checks do not fire against a stale procedure", detail2)
+
+    # --- 2c-2. the skip paths, and a CORRECT audit that passes -------------------
+    # A stale CONTRACT means the rules do not exist yet: skip, loudly, never fail.
+    contract = json.loads((ROOT / "tools" / "auditor-contract.json").read_text(encoding="utf-8"))
+    old_contract = copy.deepcopy(contract)
+    old_contract.pop("reply_hygiene", None)
+    old_contract["contract_version"] = "auditor-contract-v3"
+    cpath = tmp / "contract-old.json"
+    cpath.write_text(json.dumps(old_contract, indent=1), encoding="utf-8")
+    st = copy.deepcopy(STATUS)
+    st["gaps"][0]["detail"] = "x" * 900
+    dg = [DIGEST.replace(
+        "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+        "y" * 900)]
+    rc, detail = run_checker(tmp, st, dg, tasks=copy.deepcopy(TASKS), procedure=str(pproc),
+                              contract=str(cpath))
+    record(rc == 0, "a contract that predates the hygiene rules SKIPS them, not fails", detail)
+
+    # and the SKIP must be VISIBLE - a check that inspects zero files must say so
+    p = subprocess.run([sys.executable, str(CK), "--status", str(tmp / "status.json"),
+                        "--reply", str(tmp / "digest.txt"), "--contract", str(cpath),
+                        "--procedure", str(pproc)], capture_output=True, text=True)
+    record("NOT RUN" in p.stdout,
+           "the skipped hygiene checks are announced on stdout, not silently reported clean",
+           p.stdout.strip().splitlines()[-1] if p.stdout.strip() else "")
+
+    # a CORRECT audit passes: a short detail that IS a verbatim excerpt of the record
+    st = copy.deepcopy(STATUS)
+    dg = copy.deepcopy(DIGEST)
+    st["gaps"][0]["detail"] = ("the 09:00 ET fire died with a platform 500 before writing; "
+                               "rebuilt 2026-11-03 03:21 ET from the archival sources")
+    dg = dg.replace(
+        "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+        "the 09:00 ET fire died with a platform 500 before writing")
+    rc, detail = run_checker(tmp, st, dg, tasks=copy.deepcopy(TASKS), procedure=str(pproc))
+    record(rc == 0, "a correctly-shaped audit (a short excerpt of the record) passes the gate",
+           detail)
+
+    # and one that carries a MEASURED timestamp passes - the rule is about placeholders,
+    # not about times
+    st = copy.deepcopy(STATUS)
+    dg = copy.deepcopy(DIGEST)
+    st["gaps"][0]["detail"] = ("the 09:00 ET fire died with a platform 500 before writing; "
+                               "re-measured today (2026-11-04 07:23 ET) the path is still absent")
+    dg = dg.replace(
+        "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET",
+        "the 09:00 ET fire died with a platform 500 before writing")
+    rc, detail = run_checker(tmp, st, dg, tasks=copy.deepcopy(TASKS), procedure=str(pproc))
+    record(rc == 0, "a measured timestamp in the evidence is not a placeholder", detail)
+
+    # --- P05: the procedure's inline hygiene copy must agree with the contract ----
+    # The procedure carries an inline copy of the hygiene rules, like it does of the
+    # cause vocabulary: it is what the routine reads when the contract fetch fails. A
+    # procedure that teaches 480 characters while the contract enforces 800 is a
+    # contract the routine cannot satisfy without being told why it failed.
+    broken_hyg = tmp / "procedure-hygiene-broken.md"
+    broken_hyg.write_text(proc_text.replace("detail_max_chars=480",
+                                            "detail_max_chars=800", 1),
+                          encoding="utf-8")
+    rc, detail = run_checker(tmp, copy.deepcopy(STATUS), DIGEST, tasks=copy.deepcopy(TASKS),
+                              procedure=str(broken_hyg))
+    record(rc != 0 and "P05" in detail,
+           "a drifted inline reply-hygiene copy in the procedure is caught", detail)
+
+    no_hyg = tmp / "procedure-no-hygiene.md"
+    no_hyg.write_text(re.sub(r"<!-- AUDITOR-CONTRACT-HYGIENE\n.*?\n-->\n", "",
+                              proc_text, flags=re.S), encoding="utf-8")
+    rc, detail = run_checker(tmp, copy.deepcopy(STATUS), DIGEST, tasks=copy.deepcopy(TASKS),
+                              procedure=str(no_hyg))
+    record(rc != 0 and "P05" in detail,
+           "a procedure with no inline reply-hygiene copy is caught", detail)
 
     # --- 3. the roster self-check must catch the bug it was written for ----------
     tasks_path = tmp / "tasks.json"

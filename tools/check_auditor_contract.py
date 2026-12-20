@@ -46,8 +46,8 @@ EXIT CODES
   2  usage / input error
 """
 
-# CHECKER_VERSION: auditor-contract-2026-11-20.1
-CHECKER_VERSION = "auditor-contract-2026-11-20.1"
+# CHECKER_VERSION: auditor-contract-2026-12-20.1
+CHECKER_VERSION = "auditor-contract-2026-12-20.1"
 import argparse
 import json
 import os
@@ -71,6 +71,14 @@ RE_ROSTER_GAP = re.compile(r"^roster_gap:\s+(.+?)\s+\(task\s+(\S+)\)\s+is live b
                            r"schedule-ground-truth\.json\s*$")
 RE_STREAK = re.compile(r"^streak:\s+(\S+)\s+(\d+)\s+consecutive missed fires\s*$")
 RE_PUSH = re.compile(r"^push:\s+(.+)$")
+# Every non-blank line of the reply must be one of these kinds. The reply is
+# MACHINE-READ: a prose line is not a line the reader can parse, and a prose
+# OPENER makes every audit's first line differ from the last.
+REPLY_LINE_KINDS = ("audit:", "gap:", "skipped:", "roster_gap:", "streak:", "push:", "errors:")
+# The procedure file must carry this marker before the gate enforces the reply hygiene
+# rules: a procedure that does not teach a rule cannot be held to it. The fleet uses
+# the same pattern everywhere else (WINDOW_CHECK_V2, AUDITOR_PROCEDURE_V1).
+REPLY_HYGIENE_MARKER = "AUDITOR-REPLY-HYGIENE-V1"
 RE_ERRORS = re.compile(r"^errors:\s+(\d+)\s*$")
 
 
@@ -483,6 +491,181 @@ def check_reply(reply, status, contract, rep):
                           f"fires but the status file says {streak}")
 
 
+
+# =====================================================================================
+# THE REPLY HYGIENE CHECKS (D11-D15, C22) - the rules that make the format SELF-ENFORCING
+# =====================================================================================
+# Measured 2026-12-18: a six-gap audit published ~1,200 characters of prose per gap line
+# (~7 KB in total), opened with a prose sentence that was not part of the contract, and
+# carried the timestamp "07:1x ET" - a shape that reads as a measurement and is not one.
+# None of that broke the CONTRACT: every gap carried a cause from the vocabulary and an
+# age, and the gate passed. The contract was satisfied and the output was still bad.
+#
+# These checks close that gap. They are METHOD rules (what the detail must carry and
+# how long it may be), so they live in the contract and in the procedure file, which the
+# routine fetches at RUN time - they land on the next fire with no prompt change.
+#
+# The gate enforces a rule only when the FETCHED PROCEDURE teaches it. The procedure
+# carries its own PROCEDURE_VERSION; while it is older than the contract's
+# requires_procedure_version, these checks are SKIPPED and the skip is PRINTED. A
+# check that inspects zero files must say so - and failing an audit for a rule the
+# routine was never told is worse than not checking it yet.
+
+
+def _gap_lines(reply):
+    """The gap lines of a reply, parsed into the fields the hygiene checks need."""
+    out = []
+    for ln in reply.splitlines():
+        ln = ln.strip()
+        if not ln.startswith("gap:"):
+            continue
+        m = RE_GAP.match(ln)
+        if not m:
+            continue
+        out.append({"routine": m.group(1), "label": m.group(2), "path": m.group(3),
+                    "cause": m.group(4), "age_h": float(m.group(5)),
+                    "detail": (m.group(6) or "").strip(), "raw": ln})
+    return out
+
+
+def _procedure_version(text):
+    m = re.search(r"^PROCEDURE_VERSION:\s*(\d{4}-\d{2}-\d{2}\.\d+)\s*$", text, re.M)
+    return m.group(1) if m else None
+
+
+def check_reply_hygiene(reply, status, contract, procedure_text, rep):
+    """The reply is machine-read, the evidence is short, and a timestamp is measured."""
+    hyg = contract.get("reply_hygiene")
+    if not isinstance(hyg, dict) or not hyg:
+        # The rules live in the CONTRACT. An old contract means they do not exist yet,
+        # and an audit cannot be blamed for not following rules it has never been shown.
+        # Skip and say so - but never report it as clean.
+        rep.check(True, "C22", "")
+        print("CONTRACT: reply hygiene checks NOT RUN - the fetched contract carries no "
+              "'reply_hygiene' section, so those rules do not exist yet")
+        return
+    if not procedure_text:
+        # A check that inspects zero files must SAY SO. Without the procedure file the
+        # gate cannot tell whether the fetched procedure teaches these rules, so the
+        # checks are skipped and the skip is printed - not silently reported as clean.
+        rep.check(True, "C22", "")
+        print("CONTRACT: reply hygiene checks NOT RUN - no procedure file was supplied, so "
+              "the gate cannot confirm the fetched procedure teaches them")
+        return
+    need = hyg.get("requires_procedure_version")
+    have = _procedure_version(procedure_text)
+    teaches = REPLY_HYGIENE_MARKER in procedure_text
+    if not teaches:
+        # A procedure that does not teach the rules cannot be held to them. While the
+        # procedure is merely OLD, that is a legitimate transient - skip and say so. But a
+        # procedure that CLAIMS to be current (version >= required) and still does not
+        # teach the rules is a broken deployment, and that must fail loudly.
+        if need and have and have < need:
+            rep.check(True, "C22", "")
+            print("CONTRACT: reply hygiene checks SKIPPED - the fetched procedure is %s and the "
+                  "contract requires %s; the routine has not been taught these rules yet"
+                  % (have, need))
+            return
+        rep.fail("C22", "the procedure file carries no %s marker but the contract requires "
+                        "the reply hygiene rules (procedure version %r, required %r) - the "
+                        "procedure claims to be current and does not teach them"
+                 % (REPLY_HYGIENE_MARKER, have, need))
+        return
+    if need and have and have < need:
+        rep.check(True, "C22", "")
+        print("CONTRACT: reply hygiene checks SKIPPED - the fetched procedure is %s and the "
+              "contract requires %s; the routine has not been taught these rules yet"
+              % (have, need))
+        return
+
+    detail_max = hyg.get("detail_max_chars")
+    status_max = hyg.get("status_detail_max_chars")
+    patterns = hyg.get("forbidden_detail_patterns") or []
+
+    # --- C22: the STATUS FILE holds the full account, and it is bounded ----------
+    status_gaps = [g for g in (status.get("gaps") or []) if isinstance(g, dict)]
+    for g in status_gaps:
+        detail = g.get("detail")
+        if not isinstance(detail, str) or not detail.strip():
+            rep.fail("C22", "the gap for '%s' carries no detail - the status file is the "
+                            "audit's own record of what happened, and it is empty"
+                            % g.get("routine"))
+            continue
+        if isinstance(status_max, int) and len(detail) > status_max:
+            rep.fail("C22", "the gap detail for '%s' is %d characters, over the %d-character "
+                            "bound" % (g.get("routine"), len(detail), status_max))
+
+    # --- D14/D15: the reply is machine-read ---------------------------------------
+    lines = [ln.strip() for ln in reply.splitlines() if ln.strip()]
+    if hyg.get("no_prose_lines", True):
+        for ln in lines:
+            if not ln.startswith(REPLY_LINE_KINDS):
+                rep.fail("D14", "the reply carries a line that is not one of the contract's "
+                                "line templates (%s): %r" % (", ".join(REPLY_LINE_KINDS), ln[:90]))
+    if hyg.get("first_line_must_be_summary", True) and lines:
+        if not RE_SUMMARY.match(lines[0]):
+            rep.fail("D15", "the reply does not start with the audit summary line - it starts "
+                            "with %r. The reply is machine-read: the first line is the "
+                            "summary, and a prose opener changes every audit's first line"
+                            % lines[0][:90])
+
+    digest_gaps = _gap_lines(reply)
+    by_key = {}
+    for g in status_gaps:
+        by_key[(g.get("routine"), g.get("label"), g.get("path"))] = g
+
+    for g in digest_gaps:
+        detail = g["detail"]
+        # --- D11: the detail is bounded -----------------------------------------
+        if isinstance(detail_max, int) and len(detail) > detail_max:
+            rep.fail("D11", "the gap line for '%s' carries %d characters of detail, over the "
+                            "%d-character bound. The published detail is the EVIDENCE - what "
+                            "happened, whether the fire started, how many audits have "
+                            "reported it - and the full account lives in the status file"
+                            % (g["routine"], len(detail), detail_max))
+        # --- D12: no placeholder where a measurement belongs ---------------------
+        for p in patterns:
+            try:
+                rx = re.compile(p.get("pattern", ""))
+            except re.error:
+                rep.fail("D12", "the contract's forbidden pattern '%s' does not compile"
+                                % p.get("id"))
+                continue
+            sd = (by_key.get((g["routine"], g["label"], g["path"])) or {}).get("detail")
+            for where, text in (("the published gap line for '%s'" % g["routine"], detail),
+                                ("the status file's detail for '%s'" % g["routine"], sd)):
+                if not isinstance(text, str):
+                    continue
+                m = rx.search(text)
+                if m:
+                    rep.fail("D12", "%s carries the token %r - %s"
+                             % (where, m.group(0), p.get("why", "a placeholder reads as a "
+                                                             "measurement and is not one")))
+        # --- D13: the published detail is a verbatim excerpt of the record -------
+        if hyg.get("detail_must_be_excerpt_of_status", True):
+            sg = by_key.get((g["routine"], g["label"], g["path"]))
+            if sg is None:
+                continue
+            sd = sg.get("detail")
+            if not isinstance(sd, str):
+                continue
+            if not detail:
+                # The prompt allows omitting the detail "only when there is nothing to
+                # add". So an empty published detail is a failure exactly when the
+                # RECORD has something the operator is not being shown.
+                if sd.strip():
+                    rep.fail("D13", "the gap line for '%s' carries no detail, but the status "
+                                    "file's detail for the same gap does - the record holds "
+                                    "evidence the published line is not showing"
+                                    % g["routine"])
+            elif detail not in sd:
+                rep.fail("D13", "the published detail for '%s' is not a verbatim excerpt of the "
+                                "status file's detail for the same gap - the operator reads "
+                                "the digest and the archive holds the account, so the digest "
+                                "must not paraphrase the record"
+                                % g["routine"])
+
+
 def check_roster(tasks_path, ground_truth, status, reply, rep):
     """Re-run the roster check and prove every live-but-unrostered routine was named."""
     sys.path.insert(0, HERE)
@@ -565,6 +748,52 @@ def check_procedure_parity(procedure_path, contract, rep):
         rep.check(inline == expected, cid,
                   f"the procedure's inline {key} {inline} does not match the contract file "
                   f"{expected}")
+
+
+
+def check_procedure_hygiene_parity(procedure_path, contract, rep):
+    """The procedure carries an INLINE COPY of the hygiene rules, like it does of the
+    cause vocabulary and the state list. The copy is what the routine reads when the
+    contract fetch fails, so the two must not drift: a procedure that teaches 480
+    characters while the contract enforces 800 is a contract the routine cannot satisfy
+    without being told why it failed.
+    """
+    try:
+        with open(procedure_path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError as exc:
+        rep.fail("P05", f"could not read the procedure: {exc}")
+        return
+    hyg = contract.get("reply_hygiene")
+    if not isinstance(hyg, dict) or not hyg:
+        return                       # an old contract has no hygiene rules to mirror
+    m = re.search(r"<!--\s*AUDITOR-CONTRACT-HYGIENE\s*\n(.*?)\n-->", text, re.S)
+    if not rep.check(m is not None, "P05",
+                     "the procedure carries no '<!-- AUDITOR-CONTRACT-HYGIENE ... -->' block - "
+                     "the inline copy of the reply hygiene rules is gone, and the procedure is "
+                     "what the routine reads when the contract fetch fails"):
+        return
+    inline = {}
+    for line in m.group(1).splitlines():
+        line = line.strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        inline[k.strip()] = v.strip()
+    expected = {
+        "detail_max_chars": str(hyg.get("detail_max_chars")),
+        "status_detail_max_chars": str(hyg.get("status_detail_max_chars")),
+        "forbidden_detail_patterns": " ".join(
+            p.get("id", "") for p in (hyg.get("forbidden_detail_patterns") or [])),
+        "detail_must_be_excerpt_of_status": str(
+            hyg.get("detail_must_be_excerpt_of_status")).lower(),
+        "no_prose_lines": str(hyg.get("no_prose_lines")).lower(),
+        "first_line_must_be_summary": str(hyg.get("first_line_must_be_summary")).lower(),
+    }
+    for k, v in expected.items():
+        rep.check(inline.get(k) == v, "P05",
+                  "the procedure's inline reply-hygiene copy says %s=%r but the contract says %r"
+                  % (k, inline.get(k), v))
 
 
 def check_gap_lifecycle(metrics_path, status, contract, rep):
@@ -706,10 +935,19 @@ def main():
     rep = Report()
     check_status(status, contract, rep)
 
+    procedure_text = ""
+    if args.procedure:
+        try:
+            with open(args.procedure, encoding="utf-8") as fh:
+                procedure_text = fh.read()
+        except OSError:
+            procedure_text = ""
+
     if args.reply:
         with open(args.reply, encoding="utf-8") as fh:
             reply = fh.read()
         check_reply(reply, status, contract, rep)
+        check_reply_hygiene(reply, status, contract, procedure_text, rep)
         if args.tasks:
             check_roster(args.tasks, args.ground_truth, status, reply, rep)
     elif args.tasks:
@@ -720,6 +958,7 @@ def main():
     if args.procedure:
         check_procedure_parity(args.procedure, contract, rep)
         check_procedure_gap_templates(args.procedure, contract, rep)
+        check_procedure_hygiene_parity(args.procedure, contract, rep)
     if args.metrics and os.path.exists(args.metrics):
         check_gap_lifecycle(args.metrics, status, contract, rep)
     # A MISSING metrics file means the engine did not run - the audit already says so

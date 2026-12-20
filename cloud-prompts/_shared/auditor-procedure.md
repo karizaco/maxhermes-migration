@@ -1,7 +1,8 @@
 # cron #90 delivery-auditor — THE PROCEDURE
 
 AUDITOR_PROCEDURE_V1
-PROCEDURE_VERSION: 2026-11-22.1
+AUDITOR-REPLY-HYGIENE-V1
+PROCEDURE_VERSION: 2026-12-20.1
 
 This file is the PROCEDURE for cron #90 (delivery-auditor). It is fetched at RUN time by the
 routine's prompt, which carries only the title block, the fetch ladder and the REPLY FORMAT.
@@ -735,13 +736,13 @@ for U in \
     curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$C.tmp" "$U" 2>/dev/null
   fi
   if [ -s "$C.tmp" ] && ! head -c 200 "$C.tmp" | grep -q '"message"' \
-     && grep -q 'CHECKER_VERSION: auditor-contract-2026-11-20.1' "$C.tmp" 2>/dev/null; then
+     && grep -q 'CHECKER_VERSION: auditor-contract-2026-12-20.1' "$C.tmp" 2>/dev/null; then
     mv -f "$C.tmp" "$C"; break
   fi
   rm -f "$C.tmp"
 done
-if [ ! -s "$C" ] || ! grep -q 'CHECKER_VERSION: auditor-contract-2026-11-20.1' "$C" 2>/dev/null; then
-  echo "check_auditor_contract.py: UNAVAILABLE (no copy carrying CHECKER_VERSION: auditor-contract-2026-11-20.1)"
+if [ ! -s "$C" ] || ! grep -q 'CHECKER_VERSION: auditor-contract-2026-12-20.1' "$C" 2>/dev/null; then
+  echo "check_auditor_contract.py: UNAVAILABLE (no copy carrying CHECKER_VERSION: auditor-contract-2026-12-20.1)"
   # THIS audit is the fleet's observer: a run that publishes nothing leaves the operator
   # blind, and this procedure's own contract says to publish anyway and report errors: 1.
   # So the gate is NOT run from a stale copy - the copy is REMOVED here, and STEP 6b
@@ -825,6 +826,15 @@ platform_500 connection_error timeout quota_2056 quota_2067 push_failure delayed
 delivered delivered_late missing not_yet_fired skipped_by_design written_off not_due
 -->
 
+<!-- AUDITOR-CONTRACT-HYGIENE
+detail_max_chars=480
+status_detail_max_chars=4000
+forbidden_detail_patterns=placeholder_clock placeholder_date
+detail_must_be_excerpt_of_status=true
+no_prose_lines=true
+first_line_must_be_summary=true
+-->
+
 | Cause | Meaning |
 |---|---|
 | `platform_500` | The platform itself failed the fire (HTTP 500 / `CRON_EXECUTION_FAILED` / no session ever started). |
@@ -898,7 +908,7 @@ RECONSTRUCTION). Then:
 
 | the prior gap's `path_present` | what you publish |
 |---|---|
-| `false` | carry it forward unchanged — same label, same cause, the age updated (STEP 4c-2), the streak unchanged (STEP 4c-3) |
+| `false` | carry it forward — same label, same cause, the age updated (STEP 4c-2), the streak unchanged (STEP 4c-3) — but RE-MEASURE it and REWRITE its detail |
 | `true`, and `reconstruction` is `true` | the artifact was REBUILT after the fact: publish it as `reconstructed`, with the cause of the ORIGINAL loss, the path unchanged, and the age measured from the ORIGINAL missed fire (STEP 4c-2). It is NOT a MISSING, and it does NOT change `audit_status` |
 | `true`, and `reconstruction` is `false` | the artifact landed after all — a delivery, not a gap. Publish nothing for it and record the routine as delivered |
 
@@ -1128,7 +1138,36 @@ LATE (STEP 4a). Every gap carries a label AND a cause (STEP 4c-1) AND an age in 
 | `roster_desync` | The roster table's schedule differs from the GROUND TRUTH (STEP 4c-0). The ground truth wins. |
 | `reconstructed` | The artifact exists at the expected path but was rebuilt after the fact from archival sources, not produced by that date's scheduled run. The file says so — in its title, in its section 0, or in a source-health table further down (see `prior_gaps[].reconstruction` above for the exact marker vocabulary). NOT a MISSING — but NOT a clean delivery either: report it, name the date and the cause of the original loss, and say which layer (aggregate vs strike-level) the file carries. There is no fixed list of them: the ones on `origin/main` as of 2026-11-22 are `options-flow/2026-10-19.md`, `options-flow/2026-10-26.md`, `macro-calendar/2026-11-11-midweek.md`, `ntrt/2026-10-29.md`, `ntrt/2026-10-30.md`, `ntrt/2026-11-02.md`, `ntrt/2026-11-17.md`, `ntrt/2026-11-20.md`, `us-stocks-in-play/2026-11-17-open.md`, `daily-screens/2026-11-05/focus-rvol-snapshot.md`, `daily-screens/2026-11-05/pre-market-gapper.md`, `daily-screens/2026-11-19/breadth-snapshot.md` and `earnings/2026-11-19-reactions-settled.md`, `earnings/2026-11-20-reactions-settled.md`, `earnings/2026-11-20-reminders.md` (plus their `derived/client-safe/` copies). MEASURE it — do not assume this list is current. |
 
-**WHAT A GAP'S DETAIL MUST CARRY** (the detail is the evidence — never leave it bare):
+**WHAT A GAP'S DETAIL MUST CARRY** (the detail is the evidence — never leave it bare).
+
+There are TWO texts, and they are not the same text:
+
+- the **status file's** `detail` field — the FULL account of what happened. This is the
+  audit's own record and it is where the evidence lives. It may run long (up to 4,000
+  characters).
+- the **published** `gap:` line's detail — a VERBATIM EXCERPT of that account, at most
+  **480 characters**. The operator reads the digest; the archive holds the story. The
+  published detail must appear character-for-character inside the status file's detail
+  for the same gap — it is a quotation, never a paraphrase.
+
+**WRITE THE STATUS FILE'S DETAIL FIRST, THEN QUOTE IT.** The published line is a copy of
+text you have already written, not a second telling of the same story. Write the full
+account into the status file, then copy the sentence or two that carries the evidence into
+the `gap:` line. (The prompt allows omitting a detail only when there is nothing to
+add — so an empty published detail is a failure exactly when the record holds
+something the operator is not being shown.)
+
+Measured 2026-12-18: the audit published six gap lines of ~1,200 characters each (~7 KB of
+prose) and the operator had to read 7 KB to learn that six routines needed attention. The
+status file keeps the long account; the reply carries the first sentence or two of it.
+
+**A published timestamp must be a MEASURED one.** The evidence quotes times — a session's
+`status_message`, the minute a commit landed — and every one of them must be a number you
+actually measured. A token like `07:1x` or `2026-12-1x` is a placeholder: it reads as a
+measurement and it is not one, and no reader can tell the difference. Take the clock from
+`TZ=America/New_York date +%H:%M` at the moment you look, never from memory.
+
+The detail must carry:
 
 - **WHAT HAPPENED**, with the evidence quoted: the session's `status_message`, its
   `finish_reason`, its `usage.total_tokens`, the commit that added the artifact, or the exact
@@ -1140,6 +1179,13 @@ LATE (STEP 4a). Every gap carries a label AND a cause (STEP 4c-1) AND an age in 
 - **HOW MANY TIMES** the same finding has already been reported, when the routine's own history
   shows it (the `audit/status` branch). A finding that has now been reported for three
   consecutive days is a DEAD ROUTINE, and the operator must be able to see that from the line.
+
+**A CARRIED-FORWARD GAP IS RE-MEASURED, NOT COPIED.** The label, the cause, the path and the
+streak carry forward; the DETAIL does not — you re-measure the artifact's absence today and you
+write that day's account. Measured 2026-12-18: the published status file carried the token
+`07:0x` in six gap details, and every later audit that copied those details forward
+inherited the same unmeasured token. The gate now rejects it (`D12`). Take the clock from
+`TZ=America/New_York date +%H:%M` when you re-measure, and write that number.
 
 **These are NOT findings and are NEVER published as a gap line:** `not_due`,
 `weekend_no_us_session`, `possible_holiday`, `not_yet_fired`, `written_off`,
@@ -1159,8 +1205,10 @@ Write `/workspace/_audit/status.json` (create the dir) — NOT into the outputs 
 local status file; it must not be pushed to `karizaco/minimax-cloud-outputs`, because the
 outputs repo holds artifacts, not audit state.
 
-**Schema v2** — the authoritative shape is `tools/auditor-contract.json` (fetched at RUN time
-above). Every field below is required:
+**Schema v3** — the authoritative shape is `tools/auditor-contract.json` (fetched at RUN time
+above). Every field below is required. Every gap carries a `detail`: the FULL account, which
+is the audit's record — the published `gap:` line quotes an excerpt of it, at most 480
+characters (STEP 5):
 
 ```json
 {
@@ -1186,11 +1234,13 @@ above). Every field below is required:
   "gaps": [
     {"routine": "25-ntrt-gap-brief-daily", "path": "ntrt/2026-11-03.md",
      "label": "MISSING", "cause": "platform_500",
-     "gap_age_hours": 18.4, "streak": 1},
+     "gap_age_hours": 18.4, "streak": 1,
+     "detail": "the 09:00 ET fire died with a platform 500 before writing; rebuilt 2026-11-03 03:21 ET"},
     {"routine": "26b-agentic-pre-market-brief-refresh",
      "path": "daily-briefs/2026-11-03-pre-market-refresh.md",
      "label": "stalled", "cause": "quota_2056",
-     "gap_age_hours": 26.1, "streak": 0}
+     "gap_age_hours": 26.1, "streak": 0,
+     "detail": "the 09:20 ET fire was rejected on the Token Plan 5-hour window (2056) and resumed in place; the artifact landed 1284 min after its schedule"}
   ],
   "routines": {
     "25-ntrt-gap-brief-daily": {"routine": "25-ntrt-gap-brief-daily",
@@ -1237,10 +1287,22 @@ be reproduced.
 This audit's own output is checked by a gate that lives in the repo. Run it before the push: a
 digest that breaks the contract must never be published as if it were clean. The gate is fetched
 over the same ladder as the rest of the tool set, but by its own block (STEP 4c-0): only a copy
-carrying `CHECKER_VERSION: auditor-contract-2026-11-20.1` is accepted, and a stale gate is refused.
+carrying `CHECKER_VERSION: auditor-contract-2026-12-20.1` is accepted, and a stale gate is refused.
 
 **Write the EXACT text you are going to reply with to `/workspace/digest.txt` FIRST**, then gate
 that file — so the gate checks the very bytes that get published.
+
+**And then your reply IS that file, byte for byte.** Not the file wrapped in a sentence,
+not the file with a line of explanation on top, not the file with a sign-off underneath.
+The gate can only check the file; only you can make the chat reply match it. Measured
+2026-12-18: the audited reply opened with a prose sentence that no contract template
+allows — a human sentence the machine reader has to skip, and every audit's first line
+then differed from the last. The gate now rejects a reply that carries a line outside the
+contract's templates (`D14`) or that does not start with the summary (`D15`); your job is
+to make the file and the reply the same bytes, so the check applies to what is published.
+(`D14`/`D15` enforce a rule the PROMPT already states — `No preamble` and
+`It MUST be:` the listed line templates — so this is not a new format, it is the old one
+finally being checked.)
 
 **Do NOT read `check_auditor_contract.py` to learn the rules.** Reading its 27 KB of source
 cost 21 s and ~40 KB of context on the 2026-11-12 fire and taught nothing the contract file
@@ -1253,7 +1315,7 @@ violation. Run it and fix what it names.
 # carries this run's marker. A missing or stale gate is SKIPPED (never run from an
 # older copy) and reported as errors: 1 - see the policy below.
 if [ ! -s /workspace/check_auditor_contract.py ] \
-   || ! grep -q 'CHECKER_VERSION: auditor-contract-2026-11-20.1' /workspace/check_auditor_contract.py 2>/dev/null; then
+   || ! grep -q 'CHECKER_VERSION: auditor-contract-2026-12-20.1' /workspace/check_auditor_contract.py 2>/dev/null; then
   echo "contract-check: NOT RUN (no current gate available) - publish the audit anyway and report errors: 1"
 else
   python3 /workspace/check_auditor_contract.py \
@@ -1269,6 +1331,17 @@ fi
 
 It exits 0 when the audit satisfies the contract, and 1 with one `FAIL <id> <message>` line per
 violation.
+
+**The gate also checks the REPLY'S SHAPE** (`D11``-`D15`, `C22`): that the published detail is
+bounded and is a verbatim excerpt of the status file's account, that no timestamp in the
+evidence is a placeholder, and that every line of the reply is one of the contract's line
+templates. Those checks are **method** rules, and this procedure is where the method lives —
+which is why the `AUDITOR-REPLY-HYGIENE-V1` marker above matters: the gate refuses to enforce a
+rule the fetched procedure does not teach. If this file is older than
+`requires_procedure_version` in the contract, the gate **skips** the hygiene checks and says so
+on stdout rather than failing an audit for a rule the routine was never told. When you copy a
+`gap:` line out of this file, keep the published detail SHORT and make it an excerpt of the
+status file's detail (STEP 5).
 
 - **If it fails, FIX the status file and the digest and run it again** (at most twice).
 - **If it still fails, publish anyway** and report `errors: <the number of failures>` — the audit
