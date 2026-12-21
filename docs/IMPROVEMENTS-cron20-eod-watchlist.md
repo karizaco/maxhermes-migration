@@ -1224,3 +1224,51 @@ exchange's own record, so the change % is measured on the corroborated prior clo
 means **the prior session's published file needs its own repair pass**, which today's artifact
 names but deliberately does not perform (a silently rewritten prior file is a different
 publication decision).
+
+---
+
+## 2026-12-21 - the Nasdaq venue was unreachable for the WHOLE session, and the bridge's market-recap feed replaced the 44-name sample
+
+**Three Nasdaq paths died at once.** A single request to api.nasdaq.com returned an HTTP/2
+stream INTERNAL_ERROR and the HTTP/1.1 retry timed out at 25 s with 0 bytes (the DNS name
+resolves). The venue sweep resolved **0/4,865** settled prints in 328 s, the targeted day-range
+pass resolved **0**, and the exchange's own consolidated historical table resolved **0/4,865**
+records in 940 s - an **OUTAGE, not a missing session row** (the direct AAPL/INV/EVRL probe
+timed out on every read). The run shipped on the vendor's settled daily bar, as on 2026-12-18.
+
+**The mitigation is a UNIVERSE-scale corroboration, and it is cheap.** The bridge's
+market-recap get_quotes serves the session close with an as_of settlement stamp and cross-checks
+it against CNBC's own tape inside the bridge. Measured on this session: **122 calls at 40
+symbols each covered the whole 4,865-name universe in ~75 s** (the pack caps at 40 symbols per
+call - pass 200 and it answers "requested: 40"), 4,536 names resolved (329 of them preferred
+classes the tape does not serve), 4,506 carried a 2026-12-21 stamp, and **against the 4,505
+published closes the comparison was 4,474 within 0.05%, 31 within 0.5% and ZERO beyond 0.5%**
+(worst 0.29%). On the volume the two agree to a median of 0.00%, but **109 rows differ by more
+than 5%** and the bar prints MORE than the tape on all but one of them (TRTX 6,683,648 vs
+1,405,257) - so rel_volume on those rows is measured against a session volume the tape does
+not show. **The 12-18 run's 44-name sample is now a universe-wide measurement.**
+
+**The proxy read explained a number the file would otherwise have gotten wrong.** SPY, IWM and
+DIA's bridge prior closes match the archive's published prior closes EXACTLY; **QQQ (-0.174%)
+and RSP (-0.375%) did not** - they went ex a distribution between the sessions, so their
+published PRICE change understates the tape (QQQ raw +0.01% vs dividend-adjusted +0.19%; RSP
+raw -0.12% vs +0.26%). That is published in the Market read's caveats instead of being left as
+an unexplained gap.
+
+**A PUBLISHER DEFECT, found and fixed.** build_eod_report.py publishes its SHORT-session caveat
+whenever the median rel_volume falls below 85% of the prior session's - and the text asserts
+"This was a SHORT session ... a 3.5-hour session divides into a 6.5-hour denominator". Today
+was a FULL session (median rel_volume 0.86 against 1.46 on the prior session, a *volume*
+difference, not a session-length one), so the artifact stated a FALSE close of record. The
+short-session wording is now gated on the session's ACTUAL close time (--close-label), and a
+full session gets the true statement: the gap is a volume comparison between two sessions, not
+a liquidity signal. Fixed in the repo (build_eod_report.py, pushed with the Basic-auth
+extraheader - Bearer gets a 401 on the git smart-HTTP endpoint), so the next fire picks it up
+from the run-time fetch.
+
+**The run's own numbers:** universe 4,865 rows (the vendor dropped CHMI, CHMI-P-A, CHMI-P-B
+and MKTX outright); 4,833 settled closes; settle evidence **4,803 CONFIRMED / 30 UNCONFIRMED /
+32 NO_BAR**; the deepest probe round 13 (the probe hit its 12-round bound with 384 symbols
+changed after pass 1, and the repair pass then moved 3,264 session bars - 503 closes and 2,761
+volume-only); the numeric formatter's regression holds at **98,872 of 98,872** prior numeric
+strings byte-for-byte; gate **34/34**.

@@ -853,6 +853,59 @@ the eleven sector ETFs are added to the history pull (`fetch_eod_settled.py` →
 Without them the report's Market read has **no index table** and every sector-ETF column reads
 `n/a` (measured 2026-11-12).
 
+### WHEN THE VENUE IS UNREACHABLE - the bridge's market-recap feed is the universe-wide corroboration (2026-12-21)
+
+**The Nasdaq public API can be unreachable from the cron egress for a whole session, and on
+2026-12-21 it was.** Measured: a single request to api.nasdaq.com returns an HTTP/2 stream
+INTERNAL_ERROR and the HTTP/1.1 retry times out at 25 s with 0 bytes (the DNS name resolves).
+All three Nasdaq paths were affected at once: the venue sweep (0/4,865 settled prints in
+328 s), the targeted day-range pass (0 rows) and the exchange's own consolidated historical
+table (0/4,865 records in 940 s - an OUTAGE, not a missing session row). A direct probe of
+AAPL/INV/EVRL over a 7-day window timed out on every read.
+
+**So the run ships on the vendor's settled daily bar - and the venue's absence must be
+corroborated at UNIVERSE scale, not on a 44-name sample.** The bridge's market-recap
+get_quotes carries exactly that: the session close with an as_of settlement stamp
+(21:00Z on a 16:00 ET close), the official session volume, and an agreement check against
+CNBC's own tape inside the bridge.
+
+- **THE PACK CAPS AT 40 SYMBOLS PER CALL** - pass 200 and the response says "requested: 40".
+  **122 calls cover a 4,865-name universe** and take ~75 s (one Pipeworx quota unit per call,
+  not per symbol - the byo tier is 200 calls/day, and the whole pull is 122 of them). Batch 40,
+  sleep ~0.15 s between calls, checkpoint to disk every 20 calls.
+- **The settlement test is the stamp, not the price**: keep only the rows whose as_of falls
+  on the session date (on 2026-12-21, 4,506 of 4,536 resolved names were stamped 21:00-21:03Z;
+  26 carried an EARLIER session's stamp - those are carry-over rows and are not this session's
+  close). market_state reads "post".
+- **329 of the 4,865 names do not resolve** - almost all of them preferred classes
+  (ABR-P-D, ACP-P-A, AGM-P-F, ...): the tape the bridge carries does not serve preferred
+  lines. That is a source property, not a pull failure.
+- **MEASURED AGAINST THE PUBLISHED CLOSE (2026-12-21)**: of the 4,505 published rows it could
+  be compared on, **4,474 agree within 0.05%, 31 within 0.5% and NONE differ by more than
+  0.5%** (worst 0.29%) - so the vendor's daily bar is corroborated at universe scale by an
+  independent, settlement-stamped tape. On the VOLUME the two agree to a median of 0.00%, but
+  **109 rows differ by more than 5%** and the bar prints MORE than the tape on all but one of
+  them (worst TRTX 6,683,648 vs 1,405,257, +375.6%) - so rel_volume on those rows is
+  measured against a session volume the tape does not show.
+- **The bridge's own cross-check is a second, independent verdict**: 4,439 agrees, 69
+  disagrees, 25 not_comparable, 3 unavailable. Publish it.
+
+**What this does NOT change.** The close column stays the vendor's settled daily bar: the
+market-recap feed is a third-party tape, not the exchange's own record, so it CORROBORATES and
+does not adjudicate. The Coverage table's close basis must name the vendor's bar and say what
+corroborated it, and the Source health table must carry the venue's failure in full.
+
+**The index proxies are the one place where the bridge's dividend-adjusted prior close and the
+archive's own published prior close disagree - and the disagreement is a fact, not an error:**
+SPY, IWM and DIA match EXACTLY, while **QQQ (-0.174%) and RSP (-0.375%) went ex a distribution
+between the sessions**, so their published PRICE change understates the tape (QQQ raw +0.01% vs
+dividend-adjusted +0.19%; RSP raw -0.12% vs +0.26%). Publish that in the Market read's
+caveats.
+
+**A BYPRODUCT worth keeping.** The bridge's proxy read is the only fresh cross-read of the
+index and sector ETFs when the vendor's universe has no ETFs in it (SPY/QQQ/IWM/DIA/RSP plus
+the 11 sector ETFs come from the price history, not the equity universe).
+
 ## 2d. The SETTLE LOOP — detect the feed's quiet instead of sleeping a fixed time (2026-11-12)
 
 **THE WALL IS A DATA-LATENCY WALL, AND IT IS MEASURED IN DRIFT, NOT IN MISSING BARS.**
