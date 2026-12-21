@@ -218,7 +218,25 @@ def main() -> int:
             return statistics.median(vals) if vals else None
         rv_now = _median_rv(args.csv)
         rv_prior = _median_rv(args.prior_csv)
-        if rv_now and rv_prior and rv_prior > 0 and rv_now < rv_prior * 0.85:
+        # The SHORT-session wording is only TRUE on a half-day. On a FULL session the
+        # same median gap has a different cause (the prior session simply traded heavier),
+        # and asserting a 3.5-hour session on a 6.5-hour day is a false statement about
+        # the close of record. The session length is taken from --close-label, the label
+        # the run passes for the session's ACTUAL close time.
+        _is_short_session = "1:00 PM" in (CLOSE or "")
+        if rv_now and rv_prior and rv_prior > 0 and rv_now < rv_prior * 0.85 and not _is_short_session:
+            short_session_note = (
+                f"- **`rel_volume` reads below the prior session's median on this file, and "
+                f"the session length is NOT the cause.** This was a FULL session (the close "
+                f"of record is {CLOSE}), so the {rv_now / rv_prior:.0%} ratio is a volume "
+                f"comparison between two sessions - the prior session traded heavier - not a "
+                f"liquidity signal. The median `rel_volume` is **{rv_now:.2f}** here against "
+                f"**{rv_prior:.2f}** on the prior session. A name reading below 1.0 in "
+                f"`rel_volume` on this file traded a normal amount for a full session; the "
+                f"movers table's `rel_volume` column is read the same way, so a mover's "
+                f"relative volume has to be judged against this session's median, not "
+                f"against 1.0.")
+        elif rv_now and rv_prior and rv_prior > 0 and rv_now < rv_prior * 0.85:
             short_session_note = (
                 f"- **This was a SHORT session, and `rel_volume` is depressed for EVERY name "
                 f"by the session length - not by liquidity.** `rel_volume` is the session's "
