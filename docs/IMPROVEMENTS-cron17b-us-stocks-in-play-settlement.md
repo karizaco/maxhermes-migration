@@ -319,3 +319,75 @@ The AT-GATE band caught **51 of 57** movers (89%) on 2026-12-04, against 41 of 5
   no halt count). The 2026-12-04 fire ran such a check ad hoc - **18 of 18 assertions passed** -
   but it lives in the fire, not in the repo. **A `tools/check_settled_artifact.py` would make it
   permanent.**
+
+---
+
+## 10. Findings from the 2026-12-22 fire (session `2026-12-22`)
+
+### 10a. A NULL session bar is read as a ZERO volume, and that DEMOTES a name (OPEN - the engine still does this)
+
+**The finding.** The settlement engine's `settled_volume_from_yahoo()` returns
+`{"close": None, "session_vol": 0.0}` when Yahoo's daily bar for the session carries **no close
+and no volume** - a bar that exists but has not been populated (a publication lag on a thin OTC
+line). `reconcile()` then computes `RVol = 0.0` and re-tiers the name: the tier rule reads
+`RVol >= 1.0` for TECH_WATCH, so a zero volume reads as **Tier B**.
+
+Measured on the 2026-12-22 fire: **ORIB (Orion Bliss Corp., OTC)** - published on the 15:50 board
+as **TECH_WATCH** with `RVol` 40.85 - came back from the pull as `close=None`,
+`session_vol=0.0`, and the engine published it as **TECH_WATCH -> Tier B, settled `RVol` 0.00**.
+That is a **false tier change and a false move DOWN**, and it is exactly the move the rule says
+cannot happen: the settled volume can only carry a name UP across a gate. The truth is not "the
+name fell to Tier B"; the truth is **"the name did not settle"**.
+
+The engine's own `settled_names` counter is wrong for the same reason: it counts a name as
+settled when its bar is null, so a run can report "740 of 740 settled" while one name was never
+re-priced. Measured: the engine reported **740 settled**; the truth was **739 settled and 1
+unsettled**, and the published tier counts were off by one (Tier B 498 instead of 497,
+TECH_WATCH 208 instead of 209) because ORIB was demoted into Tier B.
+
+**The fix (not yet made - it is in the repo's `tools/preclose_settled.py`, not in a fire).** A bar
+with no close and no volume is a bar that has not been published yet, and it must be treated as
+**NOT settled**, not as a zero volume:
+
+1. In `settled_volume_from_yahoo()`, return `None` (not a dict with `session_vol=0.0`) when the
+   session's bar has no close and no volume.
+2. In `reconcile()` / the `settle` CLI, treat a missing settled entry as **not re-tiered**: the
+   name keeps its published tier and is excluded from the tier counts' re-tally only if it is
+   counted separately - i.e. the published tier is carried through so the counts still total the
+   published number of names.
+3. Publish the unsettled names by ticker in the artifact's Source health, and count them as a
+   degraded source.
+
+**Why it matters here.** The tier of ORIB was not in doubt, but the report was: a reader of the
+raw engine output would have seen a name "moved down" on a settled volume that was never published.
+The three tapes also disagree on ORIB's price and volume (Yahoo's daily series carries the
+2026-12-21 close at 13.02 on 14,502 shares and no 2026-12-22 bar at all; the TradingView scanner
+shows 0.4255 on 600,893 shares with an **unadjusted -96.7%** print that looks like a reverse split
+the daily series has not applied; polygon has no row for the name on either session), so the name
+needs the exclusion **and** the disclosure - a zero volume would have "resolved" a name whose
+volume is genuinely unknown.
+
+**The ad-hoc checks the 2026-12-22 fire ran** (18 of 18 assertions passed, and they belong in a
+`tools/check_settled_artifact.py` - see finding 9):
+
+- the per-name table covers every published name (740 rows);
+- the AT-GATE table lists exactly the board's AT-GATE names (127, identical set);
+- the changed table's row count equals the number of tier changes (36);
+- the front-matter audit counts equal the settled tier counts;
+- no name moved down;
+- the unsettled name is held at its published tier and named in Source health.
+
+### 10b. The settled volume was a floor this time too, but a much smaller one
+
+Measured on the 2026-12-22 board: the published session volume was **97.6% of settled at the
+median** (p10 80.0%), the published dollar volume rose **$204.4bn -> $222.4bn (x1.0882)**, and
+**36 of the 739 settled names changed tier** - all 36 Tier B -> TECH_WATCH. TECH_WATCH grew
+173 -> 209, Tier B fell 533 -> 497, and **Tier A stayed at 12 and Soft-A at 21**: no catalyst name
+moved, and no Soft-A crossed into Tier A.
+
+**25 of the 127 AT-GATE names moved and 11 movers sat below the 20% band** - the band caught 69%
+of the movers this session, against 77% on 2026-12-03 and 89% on 2026-12-04. The band is a
+heuristic, not a guarantee: the settlement pass is what finds the movers it misses.
+
+**The two down-revisions were rounding trims** (SPRX x0.9789, CHPX x0.9944) - the volume
+understatement is not strictly one-sided, as finding 7b already recorded.
