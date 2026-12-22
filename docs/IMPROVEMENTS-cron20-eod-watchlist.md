@@ -1272,3 +1272,50 @@ and MKTX outright); 4,833 settled closes; settle evidence **4,803 CONFIRMED / 30
 changed after pass 1, and the repair pass then moved 3,264 session bars - 503 closes and 2,761
 volume-only); the numeric formatter's regression holds at **98,872 of 98,872** prior numeric
 strings byte-for-byte; gate **34/34**.
+
+---
+
+## 2026-12-22 (cron #20) — the market-recap tape's PRE-AUCTION stamp is a fake price conflict
+
+Nasdaq was unreachable from the cron egress for the whole session: an atlas-wide sweep of
+`api/quote/{SYM}/info` returned HTTP 000 (connection failed, 0 bytes) on **4,862 of 4,862**
+symbols, and the exchange's own consolidated historical table resolved **0 of 4,862** records in
+655 s. The run shipped on the vendor's settled daily bar, corroborated by the bridge's
+market-recap tape — the same degraded shape as 2026-12-21.
+
+**The tape comparison looked much worse than the day before, and the cause is a STAMP, not a
+price.** On 2026-12-21 the bar and the tape agreed within 0.5% on every comparable row; on
+2026-12-22 **215 of 4,419 comparable closes differ by more than 0.5%** (worst LVWR 14.6%) and
+1,914 of 4,419 volumes differ by more than 5%. Split the comparison by the tape's own `as_of`:
+
+| the tape row's own settlement stamp | rows | closes differ >0.5% | bar-vs-tape volume, median |
+|---|---|---|---|
+| `as_of` BEFORE 21:00Z (pre-auction) | 2,079 | **207 (10.0%)** | **+15.1%** |
+| `as_of` at/after 21:00Z | 2,340 | **8 (0.3%)** | +1.2% |
+
+**So on a pre-auction-stamped row the tape's `price` is the LAST CONTINUOUS-SESSION TRADE, and
+its `volume` is missing the closing auction.** The published close is the auction print and the
+tape is a pre-auction snapshot; both readings are internally consistent (the tape price equals
+Yahoo's quote-service `regularMarketPrice`, which the 2026-11-09 note already calls a last-trade
+quote and NOT the auction print). Adjudicated against Yahoo's 1-minute final bar — the archive's
+own tie-breaker — the published close is CONFIRMED on **215 of 215** of the divergent rows, and
+the ten worst were re-checked by hand against the live 1-minute chart.
+
+=> **RULE: split the tape comparison by `as_of` against the auction stamp BEFORE calling a
+disagreement a price conflict** (16:00 ET = 21:00Z on an EST date, 20:00Z on an EDT date).
+Unsplit it reads as 215 broken closes; split it is 207 pre-auction rows plus 8 genuine outliers.
+The same split drives `rel_volume`: on the pre-auction rows the session volume is measured
+against a bar that exceeds the tape by a median 15%, so those rows' relative volume is measured
+against a session volume the tape does not show.
+
+Other run facts: universe 4,862 (prior 4,865 — `BOLD`, `CRIS`, `XPON` are absent from the
+vendor's `general_info` altogether); settle 12 probe rounds plus the mandatory repair re-pull
+(4,027 session bars changed: 1,109 closes, 2,918 volume-only, 11 newly arrived) -> 4,656
+CONFIRMED / 97 UNCONFIRMED / 109 NO_BAR; 40 `EX_DISTRIBUTION`, 3 `PRIOR_CLOSE_SUPERSEDED`, 5
+`SPLIT_ADJUSTED`; the universal formatter re-formats **100,564 of 100,564** of the prior
+published file's numeric strings byte-for-byte.
+
+**Published-script defect (local patch this run):** `fetch_eod_universe.py`'s `query()` returns
+the parsed bridge body without checking that it is a LIST, so a bridge error envelope (a JSON
+object) is iterated as a dict and the sweep dies with `TypeError: string indices must be
+integers`. The fix is to treat a non-list body as a failed attempt and retry.
