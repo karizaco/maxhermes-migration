@@ -164,3 +164,71 @@ universe moved 875 → **884** names, and the rebuild of the 2026-12-16 session 
 **504 / 376 / 3** on 883 names against the previous fire's published **26.86%** / **498 / 374 / 3** on
 875 — the drift is disclosed in the artifact rather than reconciled away.
 
+
+## 2026-12-23 fire — `vix_stable` means two different things, and "first positive slope" is not what the window shows
+
+The 2026-12-23 14:00:02 ET fire itself was clean (window check OK, `stall_min: 0`, live tape 33/33
+agreeing with the bridge's own CNBC cross-check). The defects below are in the DESCRIPTIONS the run
+writes around the numbers — each one would have been a plausible, false claim in the artifact.
+
+### 1. `vix_stable: true` does not mean "two pulls agreed" when the pair came from the Yahoo fallback
+
+`breadth_metrics.py` pulls the Cboe CDN **twice** and computes `vix_stable` only when both pulls
+are non-null AND agree within 0.01 on both symbols. But when the CDN is blocked — HTTP 403 from
+this egress on every fire since 2026-11-19 — the fallback `_vix_from_yahoo()` **hardcodes
+`"vix_stable": True`**, because it reads a single pinned bar and has no second pull to compare
+against.
+
+*Measured 2026-12-23:* the CDN returned null on both fetches, the fallback served
+**VIX 15.89 / VIX3M 19.37** from the 13:46:46-stamped 5-minute bar (closed 13:51:46 ET), and the
+published flag still read `vix_stable: true`. The first draft of the artifact rendered that as
+"two pulls of the pair agreed" — a claim about a check that never executed.
+
+*What the artifact now says:* the flag is true, but it comes from the Yahoo fallback path, which
+reads ONE bar; the Cboe two-pull agreement test never ran. This is the same class as the fleet
+rule that a published LABEL must be derived from the rows it describes: the flag is a claim about
+a check that did not happen. A reader who trusts "stable" is trusting an untested assertion.
+
+**This is a code defect, not just a wording defect.** `_vix_from_yahoo()` should either pull the
+pinned bar twice and compare, or set `vix_stable: null` (rather than `True`) so the renderer can
+say "not tested" instead of "agreed".
+
+### 2. The ADL base date moves with the UNIVERSE REBUILD, not only with the 60-session window roll
+
+The 2026-12-18 entry above documents that the cumulative ADL base date moves as the 60-session A/D
+window rolls. The 2026-12-23 fire shows a **second, larger** cause: the base date jumped
+**2026-09-25 → 2026-09-28** in one fire — a THREE-session move — because the universe rebuilt from
+891 to 889 names and the A/D series' first session moved with it. A one-session window roll would
+have moved it by one session.
+
+*What the artifact now says:* the ADL is a level from **2026-09-28**, the base date moves with the
+universe (it read 2026-09-25 in the last fire), so the ADL LEVEL is not comparable across fires,
+and the 10-session SLOPE plus `ad_net_10d` are the comparable quantities — same rule, one more
+cause.
+
+### 3. "First positive slope in the published 10-session window" was false — the window already held one
+
+The published ADL window is 10 sessions. The slope was **+47.2 on 2026-12-09**, then negative for
+eight straight sessions (2026-12-10 → 2026-12-21, bottoming at -223.71 on 2026-12-16), then
+**+35.52 on 2026-12-22**. The first draft called today's positive slope "the first positive slope
+in the published 10-session window" — but 2026-12-09's +47.2 sits inside that window.
+
+*What the artifact now says:* "the first positive slope since 2026-12-09, after eight straight
+negative sessions". **The rule: read the slope column out of the CSV and count the negatives
+before asserting any superlative about it.** A superlative is a quantified claim about the whole
+series, and the series is right there.
+
+### Also fixed — the sector-leader line mixed a non-sector ETF into the "11 sectors"
+
+The live tape table carries **XBI (SPDR S&P Biotech)** alongside the 11 SPDR GICS sector ETFs, and
+the first draft listed XBI (+0.83%) among "the 11 SPDR sectors are higher, led by ...". The
+artifact now names the 11 sectors and their leaders separately (XLI +1.03%, XLRE +0.81%, XLB
++0.79%, XLK +0.72%, XLV +0.71%; laggards XLY +0.19%, XLC +0.29%, XLE +0.29%) and mentions XBI as
+a 12th line in the table, not one of the sectors.
+
+**Source-health note (no code change needed).** The Cboe CDN answered **HTTP 403** again; the
+Yahoo pinned fallback remains the only working route from this egress. The universe moved 891 →
+**889** names, and the rebuild of the 2026-12-21 session read **46.01%** / **569 / 318 / 2** /
+**-13.99 pp** against the previous fire's published **46.13%** / **570 / 319 / 2** / **-13.87 pp** —
+the drift is disclosed in the artifact rather than reconciled away, and the whole series is rebuilt
+on the current universe.
