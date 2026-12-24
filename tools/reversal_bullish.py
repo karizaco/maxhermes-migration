@@ -327,7 +327,8 @@ def nasdaq_history(ticker, date_str, sessions=30, include=False):
     return out[-sessions:]
 
 
-def fetch_history(tickers, date_str, bridge, sessions=30, prefer_shibui=True):
+def fetch_history(tickers, date_str, bridge, sessions=30, prefer_shibui=True,
+                   include_today=False):
     """Settled history for a set of tickers. shibui first (batched), Nasdaq second.
 
     Returns (history_dict, source_map) where source_map[ticker] is the source that
@@ -343,7 +344,8 @@ def fetch_history(tickers, date_str, bridge, sessions=30, prefer_shibui=True):
     src_map = {}
     if prefer_shibui:
         try:
-            hist = shibui_history(tickers, date_str, bridge, sessions=sessions)
+            hist = shibui_history(tickers, date_str, bridge, sessions=sessions,
+                                  include_today=include_today)
             missing = [t for t in tickers if not hist.get(t)]
             for t in tickers:
                 if t not in missing:
@@ -364,7 +366,8 @@ def fetch_history(tickers, date_str, bridge, sessions=30, prefer_shibui=True):
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             for t, bars in pool.map(
-                    lambda tk: (tk, nasdaq_history(tk, date_str, sessions)), missing):
+                    lambda tk: (tk, nasdaq_history(tk, date_str, sessions,
+                                                     include=include_today)), missing):
                 if bars:
                     hist[t] = bars
                     src_map[t] = "nasdaq"
@@ -386,14 +389,20 @@ def shibui_symbol(ticker):
     return ticker.replace(".", "-") if "." in ticker else ticker
 
 
-def shibui_history(tickers, date_str, bridge, sessions=30):
-    """Settled daily bars for each ticker, strictly BEFORE `date_str`.
+def shibui_history(tickers, date_str, bridge, sessions=30, include_today=False):
+    """Settled daily bars for each ticker (strictly BEFORE `date_str`, or INCLUDING it
+    when include_today=True).
 
     Returns {ticker: [bar, ...]} oldest-first, where bar = {date,open,high,low,close,volume}.
     Uses QUALIFY to take exactly the last `sessions` rows per ticker, so the row
     count is deterministic and never silently truncated by the 200-row cap.
     """
     out = {}
+    # contract v7: include_today=True ALSO fetches the signal session, so the 5-day-low
+    # window and the signal bar can be read off ONE series when the provider carries
+    # that bar. The row cap rises by one to make room for it.
+    date_cmp = "<=" if include_today else "<"
+    row_cap = sessions + 1 if include_today else sessions
     chunk = 6                       # 6 x 30 = 180 rows < the 200-row server cap
     for i in range(0, len(tickers), chunk):
         part = tickers[i:i + chunk]
@@ -402,8 +411,8 @@ def shibui_history(tickers, date_str, bridge, sessions=30):
         sym = {t: shibui_symbol(t) for t in part}
         lst = ", ".join("'%s'" % sym[t] for t in part)
         sql = (f"SELECT ticker, date, open, high, low, close, volume FROM shibui.stock_quotes "
-               f"WHERE ticker IN ({lst}) AND date < '{date_str}' "
-               f"QUALIFY ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) <= {sessions} "
+               f"WHERE ticker IN ({lst}) AND date {date_cmp} '{date_str}' "
+               f"QUALIFY ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) <= {row_cap} "
                f"ORDER BY ticker, date LIMIT 200")
         rows = shibui_query(sql, bridge)
         got = set()
@@ -416,11 +425,17 @@ def shibui_history(tickers, date_str, bridge, sessions=30):
             # never let a truncated chunk look like a short history
             for t in missing:
                 sql1 = (f"SELECT ticker, date, open, high, low, close, volume FROM shibui.stock_quotes "
-                        f"WHERE ticker = '{sym[t]}' AND date < '{date_str}' "
-                        f"QUALIFY ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) <= {sessions} "
+                        f"WHERE ticker = '{sym[t]}' AND date {date_cmp} '{date_str}' "
+                        f"QUALIFY ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY date DESC) <= {row_cap} "
                         f"ORDER BY date LIMIT 200")
                 for r in shibui_query(sql1, bridge):
                     out.setdefault(t, []).append(r)
+    if include_today:
+        # Keep the series length identical whether or not the provider carries the
+        # signal session: without a provider bar for date_str, drop the oldest row.
+        for t, bars in out.items():
+            if not bars or str(bars[-1]["date"]) != date_str:
+                out[t] = bars[-sessions:]
     return out
 
 
