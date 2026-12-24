@@ -73,6 +73,12 @@ PUBLISHED_PREMKT = {
     "SNDK": -6.00, "FPS": -5.98, "AXTI": -5.98, "AAOI": -5.96, "SMCI": -5.75,
     "LGN": -3.91, "AMAT": -3.62, "CBRS": -3.22, "YPSN": -6.91,
 }
+try:
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo("America/New_York")
+except Exception:
+    ET = datetime.timezone(datetime.timedelta(hours=-5))
+
 RUN_DATE = "2026-11-12"
 PREV_SESSION = "2026-11-11"
 OLD_BUDGET = 5
@@ -120,7 +126,8 @@ def extract(src, *names, **kw):
     """
     ns = {"re": re, "json": json, "datetime": datetime, "os": os,
           "CAL": {}, "RUN_DATE": RUN_DATE, "PREV_SESSION": PREV_SESSION,
-          "CATALYST_TOTAL_CAP": NEW_BUDGET_CAP, "VENUE_HOLIDAYS": {}}
+          "CATALYST_TOTAL_CAP": NEW_BUDGET_CAP, "VENUE_HOLIDAYS": {},
+          "ET": ET}
     for name in names:
         m = re.search(rf"^def {re.escape(name)}\(.*?(?=^\S)", src, re.S | re.M)
         if not m:
@@ -139,9 +146,10 @@ def main():
     args = ap.parse_args()
 
     src = open(args.pipeline).read() if args.pipeline else fetch_pipeline()
-    check("SCRIPT_VERSION = \"2026-11-15" in src or 'SCRIPT_VERSION = "2026-11-15' in src,
-          "the pipeline carries the v5 script version",
-          re.search(r'SCRIPT_VERSION = "([^"]+)"', src).group(1))
+    _ver = re.search(r'SCRIPT_VERSION = "([^"]+)"', src)
+    check(_ver is not None and _ver.group(1) >= "2026-11-15",
+          "the pipeline carries a script version at or after the v5 contract",
+          _ver.group(1) if _ver else "no SCRIPT_VERSION")
 
     # --- the calendar is fetched and used -------------------------------
     check("fetch_earnings_calendar" in src and
@@ -153,7 +161,8 @@ def main():
           "the pipeline tiers the US rows and writes calendar event cells")
 
     # --- the shipped tiering function, executed -------------------------
-    lib = extract(src, "cal_rec", "event_freshness")
+    lib = extract(src, "cal_rec", "epoch_date", "screener_earn_dates",
+                    "event_freshness")
     lib["CAL"] = {k: {"date": v[0]} for k, v in CALENDAR_HITS.items()}
     freshness = lib["event_freshness"]
 
@@ -164,6 +173,40 @@ def main():
                     ("NVDA", 2)):
         check(fresh(t) == want, f"event_freshness({t}) == {want}",
               f"got {fresh(t)}")
+
+    # --- THE FALLBACK (2026-12-24): the calendar can be UNREACHABLE --------
+    # api.nasdaq.com stopped answering from this egress on 2026-12-18 and every
+    # fire since had zero calendar symbols. With an empty calendar every US row
+    # scored 2, the US slice of the catalyst budget collapsed to ZERO, and the
+    # biggest US movers were published with no catalyst and no verdict. The
+    # screener's own fields must stand in for the tier.
+    def _epoch(dstr):
+        # noon UTC lands on the SAME ET date, so epoch_date() reads it back.
+        return datetime.datetime.fromisoformat(dstr + "T12:00:00").replace(
+            tzinfo=datetime.timezone.utc).timestamp()
+
+    # A SEPARATE namespace: its CAL is empty, which is the state the fleet
+    # has been in since 2026-12-18 - and the calendar-backed namespace above
+    # keeps its own CAL, so the calendar assertions still see the calendar.
+    fb_lib = extract(src, "cal_rec", "epoch_date", "screener_earn_dates",
+                     "event_freshness")
+    fb_fresh = fb_lib["event_freshness"]
+    check(fb_fresh({"name": "DUE", "er": _epoch("2026-08-01"),
+                    "ern": _epoch(RUN_DATE)}) == 0,
+          "with no calendar, a name DUE to report today is tier FRESH", "")
+    check(fb_fresh({"name": "DONE", "er": _epoch(RUN_DATE),
+                    "ern": _epoch("2027-02-01")}) == 0,
+          "with no calendar, a name whose last-report field is today is tier FRESH", "")
+    check(fb_fresh({"name": "YDAY", "er": _epoch("2026-08-01"),
+                    "ern": _epoch(PREV_SESSION)}) == 1,
+          "with no calendar, a name due on the previous session is tier NEAR", "")
+    check(fb_fresh({"name": "OLD", "er": _epoch("2026-08-01"),
+                    "ern": _epoch("2026-09-01")}) == 2,
+          "with no calendar, an old name stays tier 2", "")
+    check(fb_fresh({"name": "BARE"}) == 2,
+          "with no calendar and no earnings fields the tier is 2 (no crash)", "")
+    check("screener_earn_dates" in src and "US_ER_FALLBACK" in src,
+          "the pipeline carries the screener-field fallback for the tier", "")
 
     # --- the OLD ranking missed NBIS; the NEW one catches it -------------
     old_order = sorted(PUBLISHED_PREMKT, key=lambda t: -abs(PUBLISHED_PREMKT[t]))

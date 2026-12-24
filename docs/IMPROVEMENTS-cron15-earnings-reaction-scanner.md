@@ -237,3 +237,153 @@ AU filters were written first; the US headline pass was added later and inherite
 *lookup* but not the *filter*. Any new pass that consumes `cross_check()` must filter on
 it (`if r:` … else drop-and-count), and the contract checker is what proves it — a checker
 that has never been observed failing is a claim, not a check.
+
+## 6. The 2026-12-24 fire: the bulk calendar was unreachable and the US catalyst budget was starved
+
+### The finding
+
+From the **2026-12-18** fire onwards, `api.nasdaq.com` stopped answering from the Cloud
+egress. It is not one endpoint: `www.nasdaq.com`, `api.nasdaq.com/api/quote/AAPL/info`
+and the API root all fail the same way, and a host-side `web_fetch` fails too while
+control URLs load — so it is an **egress-level block of the origin**, not this sandbox.
+
+The symptom is unusual and worth writing down, because it is NOT a 403 and NOT a 429:
+
+```
+$ curl -sS -A "Mozilla/5.0" "https://api.nasdaq.com/api/calendar/earnings?date=2026-12-22"
+curl: (92) HTTP/2 stream 1 was not closed cleanly: INTERNAL_ERROR (err 2)   http=000  size=0
+$ curl -sS --http1.1 ...
+curl: (28) Operation timed out after 25001 milliseconds with 0 bytes received
+$ curl -v ...   # TLS 1.3 completes, the cert verifies (CN=api.nasdaq.com),
+                # ALPN accepts http/1.1 - and then no response ever arrives
+```
+
+Every fire from 2026-12-18 to 2026-12-23 published `degraded_sources: 1` with the
+entry `nasdaq_earnings_calendar — <date>: the earnings calendar did not answer`, and
+every one of them had `earnings_calendar_rows=0`. **The counting was honest; the
+consequence was not.** With an empty calendar:
+
+* every US row scored **tier 2** (no event inside the window), so
+  `FRESH_US` and `NEAR_US` were empty;
+* the US slice of the 16-lookup catalyst budget is allocated by
+  `min(US_CEIL, len(FRESH_US) + len(NEAR_US))`, so it collapsed to **zero**;
+* the biggest US movers were therefore published with **no catalyst and no verdict** —
+  on 2026-12-22 that was PEPG +17.58%, UAMY +14.68% and CGEM -10.61%.
+
+An outage of ONE source silently removed the evidence-gap slice of the budget: the
+routine was still "ok", the artifact still passed the checker, and the reader was
+never told that the largest moves on the board had no explanation because a source
+was down.
+
+### The fix (pipeline `2026-12-24.1`, pushed before the next fire)
+
+1. **The tier never depends on a single roster source.** `event_freshness()` now falls
+   back to the screener's own earnings fields when the calendar is silent: a
+   **NEXT-report date == the scan date** means the name is due to report today (or
+   reported and the field has not rolled over), and a **LAST-report date == the scan
+   date** means the field says it reported. Both are SCREENS, so they decide only
+   *who gets looked up* — the research publishes the verdict. The budget is fed again.
+2. **The outage is named, not paraphrased.** The calendar fetch classifies the failure
+   (timeout / HTTP/2 INTERNAL_ERROR / DNS / non-JSON body / unparsable JSON) and
+   publishes the symptom, so a reader sees *a blocked origin*, not *a market with no
+   reporters*.
+3. **A dead origin is proven once.** After both transports fail on the first date the
+   remaining seven dates are not called at all, so a blocked origin costs ~12 seconds
+   instead of 8 x 25.
+4. **The second attempt negotiates HTTP/1.1**, in case the ALPN choice is what the edge
+   drops.
+5. **The degradation stays ONE source** with the symptom attached (the reply's
+   `errors:` counts sources, not dates), and the counts are published:
+   `earnings_calendar: calls=1 errors=8, 7 date(s) not called after the origin was
+   proven unreachable`.
+6. **New published counters**: `earnings_calendar_fallback` (how many US rows were
+   tiered from the screen), `suspect_stale_field_rows` (rows whose published
+   last-report date lags the next-date signal — the date is published as the field
+   reads it, never as an inferred one), and the same counters in the audit line and in
+   the targets JSON (`calendar_fallback`).
+
+### What the fallback does NOT recover (measured 2026-12-24)
+
+The review found the honest limit of the fix, and it belongs in the record:
+
+* The fallback restores the tier for a **same-day reporter whose screener field
+  has not rolled over**, and for the names **due to report today** — the same
+  population the bulk calendar lists (a calendar row says a report is *dated*
+  today, and that roster includes the names due after the close).
+* It **cannot recover a mover with no earnings event behind it**. The three
+  biggest US movers on 2026-12-22 — PEPG +17.58%, UAMY +14.68%, CGEM -10.61% —
+  had no earnings event at all: their screener dates sat months away from any
+  relevant date, so they tier 2 even with a live calendar. The outage removed
+  the calendar's veto over the tier; it never supplied the missing event.
+* On a quiet session the fallback legitimately finds nothing. **2026-12-24
+  (Christmas Eve) had no US name due to report**, so `earnings_calendar_fallback:
+  none (0 US row(s))` and a US slice of 0 is the TRUTH, not a starved budget.
+* Yahoo cannot substitute for the *date*: the chart API answers
+  `events=earnings` with **0 events** at range 1y, 2y and 5y, and
+  `quoteSummary?modules=earningsHistory` carries no report date. Cron #19
+  reads past report dates from Yahoo's `earningsChart` because it needs the
+  prior RESULT, not the date.
+
+### The review that caught the first version's own defects
+
+The change was reviewed adversarially before it was pushed, and the review found
+four defects in the first version — all of them now fixed and pinned by tests:
+
+1. **the new test class was dead code**: `unittest.main()` sat in the middle of
+   the test file, so a class appended after it NEVER RAN and the suite still
+   reported "OK" (55 tests before and after). The runner now lives at the end of
+   the file, and `run_tests.py` compares the number of tests a suite reports
+   with the number of `def test_` methods in the file, so a class defined
+   after the runner cannot vanish quietly again.
+2. **the retry overwrote the diagnostic**: the HTTP/1.1 attempt's outcome
+   replaced the HTTP/2 attempt's classification, so the published symptom
+   degraded from `HTTP/2 stream closed with INTERNAL_ERROR` to the generic
+   timeout. The FIRST failure's classification is now the one published and the
+   retry is appended to it.
+3. **the outage path damaged the healthy path**: one failed date latched the
+   whole calendar, so a single 25 s hiccup cost the other six dates their
+   reports. The remaining dates are now skipped only after **two consecutive
+   transport failures**, and a content-level failure (a body that arrived but
+   could not be parsed) never skips anything.
+4. **a malformed epoch could kill the run**: the fallback reads the screener's
+   fields for every US row before a single table is built, and
+   `epoch_date` raised on a non-numeric value. The conversion is now guarded,
+   so a bad field degrades one row instead of the run.
+
+### The generalisable lesson
+
+**A budget that is allocated by an evidence gap must not be allocated by an outage.**
+The floor (EU/AU/APAC) was protected; the *ceiling* was not, and the ceiling is
+exactly the part that needs the source of record. The fallback also has to be
+honest about what it is: the screener's fields are a SCREEN, which is why the
+researched date still wins and why the rows the screen suspects are counted and
+published.
+
+### What was NOT changed, and why
+
+* **No Yahoo fallback for the report dates.** Yahoo's chart API no longer returns
+  earnings events (`events=earnings` answers 200 with **0 events** at range 1y, 2y
+  and 5y) and `quoteSummary?modules=earningsHistory` carries no report date, so
+  there is nothing to fall back to for the *date*. The **tier** does not need a date
+  source, which is why the fallback works at all.
+* **No EarningsWhispers roster in the pipeline.** `www.earningswhispers.com` answers
+  **429 "Please slow down"** from this egress (its cookie-wall recipe is in the
+  `earnings-calendar-data-path` memory topic and cron #19 uses it successfully), so
+  baking it into the pipeline would add a rate-limited dependency. The screener's
+  NEXT-report field is the roster this pipeline uses, and it is free.
+* **The cron prompt was not touched.** The change lives in the pipeline (fetched at
+  run time) and in this skill spec (fetched at run time), so it lands on the next
+  fire with no `cron_update` and no prompt drift.
+
+### The fleet-wide part
+
+`api.nasdaq.com` is a dependency of other routines too — cron #19 (prior result and
+the `earnings-surprise` report dates), cron #20 (the consolidated close
+corroboration), the #06/#07/#08/#09 screener family (the official 4:00 PM print) and
+the weekly/post-market briefs (the dividend API). The shared
+`cloud-prompts/_shared/RUNTIME-CONTRACT.md` and `PROMPT-BLOCKS.md` now carry the
+block and the fallbacks, so every routine that fetches them at run time sees it
+without a prompt change. Cron #19 had already worked around it by reading past report
+dates from Yahoo's `earningsChart`; cron #15 could not, because Yahoo no longer
+serves report dates at all.
+

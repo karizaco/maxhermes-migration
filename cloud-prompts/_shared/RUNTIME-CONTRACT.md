@@ -188,7 +188,7 @@ Dollar volume is understated by the same factor, which also shifts the within-ti
 | **Yahoo screener** | `https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved?scrIds=day_gainers&count=100` | **200 OK** where Yahoo answers — `day_gainers`, `day_losers`, `most_actives`, `small_cap_gainers`, `aggressive_small_caps` |
 | **Yahoo quoteSummary** | `https://query1.finance.yahoo.com/v10/finance/quoteSummary/{SYM}?modules=defaultKeyStatistics,summaryDetail&crumb={CRUMB}` | **200 OK with the crumb** — `floatShares`, `sharesOutstanding`, `shortRatio`, 52-week range. **Without the crumb: 401** (this holds regardless of egress). |
 | **Yahoo options** | `https://query2.finance.yahoo.com/v7/finance/options/{SYM}?crumb={CRUMB}` | **200 OK with the crumb** — IV / implied move |
-| **Nasdaq market movers** | `https://api.nasdaq.com/api/marketmovers?market=stocks` | **200 OK** — most-active / gainers / losers tables |
+| **Nasdaq market movers** | `https://api.nasdaq.com/api/marketmovers?market=stocks` | **200 OK** (measured 2026-10-31) — but **UNREACHABLE from this egress since 2026-12-18**: the TLS handshake completes and the response never arrives (curl exit 92 under HTTP/2, exit 28 under HTTP/1.1). Same for `www.nasdaq.com` and `api.nasdaq.com/api/quote/{SYM}/info`, and from the host-side `web_fetch` too — an **egress-level block of the origin**, not a 403/429. Fall through to the TradingView scanner or the Yahoo chart API. |
 | **SEC EDGAR full-text** | `https://efts.sec.gov/LATEST/search-index?q={Q}&forms=8-K&startdt=..&enddt=..` | **200 OK** — 8-K hits with date/form/CIK/accession |
 | **SEC EDGAR ticker→CIK** | `https://www.sec.gov/files/company_tickers.json` | **200 OK — requires a contact-style User-Agent** (e.g. `mavis@example.com`); a plain curl / browser / `Mavis` UA gets **403** |
 | **SEC EDGAR 8-K Atom** | `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={10DIGITS}&type=8-K&output=atom` | **200 OK** — CIK must be zero-padded to 10 digits. **Also requires the contact-style User-Agent** (403 otherwise). |
@@ -404,7 +404,7 @@ could not verify the ladder it was told to use. Re-measured and promoted here.
 
 | Source | Endpoint | Status (2026-11-02) |
 |---|---|---|
-| Nasdaq quote API | `https://api.nasdaq.com/api/quote/{SYM}/info?assetclass=etf` | **200 OK** — needs a browser User-Agent |
+| Nasdaq quote API | `https://api.nasdaq.com/api/quote/{SYM}/info?assetclass=etf` | **200 OK** (measured 2026-11-02) — needs a browser User-Agent. **UNREACHABLE from this egress since 2026-12-18** (see the Nasdaq row above): TLS ok, then no response. |
 | Yahoo HTML page | `https://finance.yahoo.com/quote/{SYM}/` | **200 OK** (~949 KB) — scrape last close. Answers **independently of the JSON rate limit**. |
 | CoinGecko | `https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd` | **200 OK** |
 | Frankfurter FX | `https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,JPY` | **200 OK** — **use the `.dev` host**; `api.frankfurter.app` now **301s** to it, and `curl -s` without `-L` silently returns an HTML 301 body |
@@ -652,6 +652,10 @@ Three endpoints, all measured on 2026-11-04 from the Cloud sandbox:
    runtime and it uses a different egress than curl, so it survives Yahoo blocking curl.
 2. **For bulk data walk the ladder:** Yahoo JSON → (on 429) Nasdaq API → Yahoo HTML →
    `web_search` per symbol. Stop at the first source that returns real data.
+   **The Nasdaq rung is dead from this egress since 2026-12-18** (TLS completes, the
+   response never arrives). A routine that reaches it must fall through to the TradingView
+   scanner or the Yahoo chart API, and must publish the blocked origin — with its symptom —
+   as a degraded source, never as "no data".
 3. **A 429/403 is a RATE LIMIT, not a missing symbol.** Never report "no data" for a symbol you
    never successfully queried. Retry once after a short sleep, then fall through.
 4. **Sanity-check the RESPONSE BODY, not just the HTTP status.** The egress proxy can return

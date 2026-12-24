@@ -176,6 +176,67 @@ split (measured 2026-11-12: 444 of 448 rows read `time-not-supplied`), so
 freshness comes from the REPORT DATE and the artifact's own `AMC`/`PRE_GAP`
 tag.
 
+#### When the calendar does not answer (2026-12-24)
+
+`api.nasdaq.com` has been **unreachable from this egress since 2026-12-18** —
+the TLS handshake completes and the response never arrives (curl exit 92 under
+HTTP/2, exit 28 under HTTP/1.1), on the API and on `www.nasdaq.com`, and from
+the host-side `web_fetch` too. It is a blocked ORIGIN, not a rate limit and
+not "no data". Four rules, all implemented in the pipeline:
+
+1. **The tier never depends on the calendar alone.** When the calendar is
+   silent, `event_freshness()` falls back to the screener's own fields: a
+   **NEXT-report date == the scan date** means the name is due to report today
+   (or reported and the field has not rolled over); a **LAST-report date == the
+   scan date** means the field says it reported. Both are SCREENS: they decide
+   only *who gets looked up*, and the research publishes the verdict. **A budget
+   allocated by the evidence gap must not be starved by an outage** — without
+   this, the US slice of the 16-lookup budget collapses to zero and the biggest
+   US movers publish with no catalyst at all (2026-12-22: PEPG +17.58%, UAMY
+   +14.68%, CGEM -10.61%).
+2. **The symptom is published, not paraphrased.** "The earnings calendar did not
+   answer" reads like a market with no reporters; the artifact publishes the
+   transport symptom (`TLS ok, no response (timed out)`, `HTTP/2 stream closed
+   with INTERNAL_ERROR`, …) so a reader can tell a blocked origin from an empty
+   market.
+3. **A dead origin is proven once.** After both transports fail on the first
+   date the remaining seven dates are not called at all — a blocked origin
+   costs ~12 seconds instead of 8 × 25 — and the count is published
+   (`N date(s) not called after the origin was proven unreachable`).
+4. **The outage is ONE degraded source.** The reply's `errors:` counts
+   sources, not dates, so the calendar's failure is a single entry with the
+   symptom attached.
+
+The counters that make the fallback visible: `earnings_calendar_fallback`
+(how many US rows were tiered from the screen, and how many of them are
+FRESH), `suspect_stale_field_rows` (rows whose published last-report date is
+older than the scan date while their next-report field says the report is due
+today — the published date is the field's value, never an inferred one), and
+the same counters in the audit line and in the targets JSON
+(`calendar_fallback`).
+
+**What does NOT work as a fallback, and why.** Yahoo's chart API no longer
+returns earnings events (`events=earnings` answers 200 with **0 events** at
+range 1y, 2y and 5y) and `quoteSummary?modules=earningsHistory` carries no
+report date, so there is no Yahoo substitute for the DATE. The tier does not
+need one — which is exactly why the screener's fields can stand in. Cron #19
+reads past report dates from Yahoo's `earningsChart` because it needs the prior
+RESULT, not the date.
+
+**WHAT THE FALLBACK CAN AND CANNOT RECOVER (measured 2026-12-24, review).** It
+restores the tier for a **same-day reporter whose screener field has not rolled
+over**, and for the names **due to report today** — which is the same
+population the bulk calendar lists (a calendar row says a report is *dated*
+today, and that roster includes the names due after the close). It **cannot
+recover a mover with no earnings event behind it**: on 2026-12-22 the three
+biggest US movers (PEPG +17.58%, UAMY +14.68%, CGEM -10.61%) had no earnings
+event at all — their screener dates sat months away from any relevant date —
+so they would tier 2 even with a live calendar. And on a quiet session the
+fallback legitimately finds nothing: **2026-12-24 (Christmas Eve) had no US
+name due to report**, so `earnings_calendar_fallback: none (0 US row(s))` and a
+US slice of 0 is the TRUTH, not a starved budget. The fallback removes the
+outage's veto over the tier; it does not invent an earnings event.
+
 ### The published `Last earnings` — ONE chain, in this order
 
 1. the **researched** date from the catalyst catalog (the issuer's own

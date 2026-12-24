@@ -255,6 +255,15 @@ writes.
 3. Yahoo JSON — **availability varies by egress** (429 from one cron session, 200 from another on
    the same day). Try it; on 429/401 fall through. `quoteSummary`/`options` need the crumb.
 4. Nasdaq API, SEC EDGAR (needs a contact-style User-Agent), CoinGecko, Frankfurter, Treasury CSV.
+   **The Nasdaq rung is UNREACHABLE from this egress since 2026-12-18** — the TLS handshake
+   completes and the response never arrives (curl exit 92 under HTTP/2, exit 28 under
+   HTTP/1.1), on `api.nasdaq.com`, on `www.nasdaq.com` and from the host-side
+   `web_fetch` as well. It is a blocked ORIGIN, not a rate limit and not "no data".
+   A routine that depends on it (the bulk earnings calendar, the consolidated close, the
+   official 4:00 PM print, the dividend API) must fall through to the TradingView scanner
+   (`earnings_release_next_date` / `earnings_release_date`), the Yahoo chart API, or the
+   issuer's own IR page — and must publish the outage as ONE degraded source that names the
+   symptom. **A budget allocated by an evidence gap must not be starved by an outage.**
 
 **A 429/403 is a RATE LIMIT, not a missing symbol.** Never report "no data" for a symbol you never
 successfully queried. Retry once after a short sleep, then fall through.
