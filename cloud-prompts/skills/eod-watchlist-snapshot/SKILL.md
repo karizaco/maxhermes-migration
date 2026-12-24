@@ -1431,7 +1431,35 @@ auditor will flag and a session the trader will not have.
   carrier rule; it does not change a price, a volume, a P/E, a sector or a name. The only
   base value that changes is `market_cap` on a row that now carries its issuer's cap.
 
-## Steps — International (cron `5edfb4aa…`) — v2 + compute-opt flow
+### 8b. The Nasdaq venue is REACHABLE - and how to tell a transport failure from an outage (2026-12-24)
+
+**The venue was never down.** The 2026-12-21 and 2026-12-23 sections above describe
+`api.nasdaq.com` as unreachable from the Cloud egress ("HTTP 000, curl exit 92, 0 bytes, on
+4,862 of 4,862 symbols"). Measured on the 2026-12-24 fire, **the endpoint answers HTTP 200**:
+the failure was the TRANSPORT and the USER-AGENT.
+
+| how the request was made | result (2026-12-24) |
+|---|---|
+| `curl` with the scripts Chrome/120 UA | exit 92 (HTTP/2) / exit 28 (HTTP/1.1), 0 bytes |
+| `urllib` with the SAME Chrome/120 UA | every request hangs to its timeout |
+| `urllib` with a plain `Mozilla/5.0` UA | **HTTP 200 in 0.1-0.6 s**, 38/38 sampled symbols |
+
+So the published `fetch_eod_venue.py` / `fetch_eod_settled.py` were changed to pull Nasdaq over
+`urllib` with a plain `Mozilla/5.0` UA (the capability markers are unchanged). The venue sweep
+returned **4,802 of 4,857 settled prints in 419 s** and the close of record was the exchange own
+auction print again.
+
+**The rule.** *A venue sweep that returns 0 prints is a TRANSPORT fact until proved otherwise.*
+Before publishing a degraded close basis, re-probe the endpoint with a plain `Mozilla/5.0` UA
+over `urllib` and a single symbol. The bridge market-recap cross-read (the 2026-12-21 fallback)
+is a third opinion, not a substitute for the exchange own record.
+
+**And the settlement stamp still decides the session length.** On a half-day the stamp reads
+"Closed at <date> 1:00 PM ET" on every settled print - so the `secondaryData` block, not a
+holiday table, tells the run to pass `--close-label "1:00 PM ET (EARLY CLOSE)"` and publish the
+short-session `rel_volume` caveat. On 2026-12-24 (Christmas Eve) the stamp read
+"Closed at Dec 24, 2026 1:00 PM ET" on 4,801 of the 4,802 settled prints.
+# Steps — International (cron `5edfb4aa…`) — v2 + compute-opt flow
 
 ### The summary.md skeleton (fixed order — load-bearing)
 

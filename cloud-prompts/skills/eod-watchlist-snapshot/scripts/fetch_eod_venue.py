@@ -73,8 +73,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 MARKER = "EOD_SETTLE_V1"
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+UA = "Mozilla/5.0"  # 2026-12-24: the Chrome/120 UA is silently blocked by api.nasdaq.com
 INFO = "https://api.nasdaq.com/api/quote/%s/info?assetclass=stocks"
 TV_SCAN = "https://scanner.tradingview.com/america/scan"   # not queried any more (see the module note)
 
@@ -159,9 +158,7 @@ def fetch_final_bars(tickers: list[str], threads: int) -> dict:
         url = (f"https://query2.finance.yahoo.com/v8/finance/chart/{ysym}"
                f"?interval=1m&range=1d")
         try:
-            p = subprocess.run(["curl", "-s", "--max-time", "20", "-A", ua, url],
-                               capture_output=True, text=True)
-            doc = json.loads(p.stdout or "{}")
+            doc = _nasdaq_json(url, timeout=20.0)
             res = ((doc.get("chart") or {}).get("result")) or []
             if not res:
                 return t, None
@@ -188,10 +185,7 @@ def fetch_day_range(ticker: str) -> tuple[str, dict]:
     sym = nasdaq_form(ticker)
     url = "https://api.nasdaq.com/api/quote/%s/summary?assetclass=stocks" % sym.replace("^", "%5E")
     try:
-        p = subprocess.run(["curl", "-s", "--max-time", "20", "-A", UA,
-                            "-H", "Accept: application/json", url],
-                           capture_output=True, text=True)
-        doc = json.loads(p.stdout or "{}")
+        doc = _nasdaq_json(url, timeout=20.0)
     except Exception:  # noqa: BLE001
         return ticker, {}
     data = doc.get("data") or {}
@@ -255,14 +249,28 @@ def rows_needing_venue_range(tickers, venue, history_path, quotes_path, session)
             if needs_range(t, (venue.get(t) or {}).get("close"), cands)]
 
 
+def _nasdaq_json(url: str, timeout: float = 20.0) -> dict:
+    # Pull a Nasdaq JSON endpoint over urllib.
+    #
+    # curl CANNOT reach api.nasdaq.com from the Cloud egress (exit 92 under HTTP/2, exit
+    # 28 under HTTP/1.1), and the Chrome/120 User-Agent the scripts used is SILENTLY
+    # BLOCKED even over urllib (every request hangs until its timeout). A plain
+    # "Mozilla/5.0" UA over urllib returns HTTP 200 in 0.1-0.6 s - measured 2026-12-24:
+    # 38/38 sampled symbols and 4,802/4,857 settled prints over the full universe. So
+    # the venue outage recorded on 2026-12-21 and 2026-12-23 was a CLIENT defect, not an
+    # endpoint outage.
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                               "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace") or "{}")
+
+
 def fetch_one(ticker: str, timeout: float = 25.0) -> tuple[str, dict]:
     sym = nasdaq_form(ticker)
     url = INFO % sym.replace("^", "%5E")
     try:
-        p = subprocess.run(["curl", "-s", "--max-time", str(int(timeout)), "-A", UA,
-                            "-H", "Accept: application/json", url],
-                           capture_output=True, text=True)
-        doc = json.loads(p.stdout or "{}")
+        doc = _nasdaq_json(url, timeout=20.0)
     except Exception as e:  # noqa: BLE001 - a transport error is a data fact
         return ticker, {"ok": False, "error": type(e).__name__, "nasdaq_symbol": sym}
     status = doc.get("status") or {}

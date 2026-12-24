@@ -1319,3 +1319,60 @@ published file's numeric strings byte-for-byte.
 the parsed bridge body without checking that it is a LIST, so a bridge error envelope (a JSON
 object) is iterated as a dict and the sweep dies with `TypeError: string indices must be
 integers`. The fix is to treat a non-list body as a failed attempt and retry.
+
+---
+
+## 2026-12-24 — the Nasdaq venue was NEVER down: the CLIENT was (curl + a blocked User-Agent)
+
+**The finding.** On 2026-12-21 and on 2026-12-23 this routine recorded `api.nasdaq.com` as
+unreachable for the whole session ("HTTP 000, curl exit 92, connection failed with 0 bytes, on
+4,862 of 4,862 symbols") and shipped the file on the vendor's settled daily bar instead of the
+exchange's own auction print. Measured on the 2026-12-24 fire, **the endpoint answers HTTP 200**
+- the failure was the TRANSPORT and the USER-AGENT, not the host.
+
+| how the request was made | result (2026-12-24) |
+|---|---|
+| `curl` with the scripts' Chrome/120 UA | **exit 92** under HTTP/2, **exit 28** under HTTP/1.1, 0 bytes |
+| `urllib` with the SAME Chrome/120 UA | **every request hangs to its timeout** (silent 20 s timeout, 0 bytes) |
+| `urllib` with a plain `Mozilla/5.0` UA | **HTTP 200 in 0.1-0.6 s**, 38/38 sampled symbols ok |
+| 16 concurrent plain-UA urllib requests | **16/16 ok in 0.8 s** - concurrency was never the limit |
+| 48 concurrent plain-UA urllib requests | 48/48 ok in 1.5 s (the earlier 48/48 timeout was the Chrome UA) |
+
+**What it cost.** Two sessions published a degraded close basis for no reason. On 2026-12-24 the
+venue sweep returned **4,802 of 4,857 settled prints in 419 s** - the close of record was the
+exchange's own 1:00 PM ET auction print again, with the vendor's daily bar demoted to the series
+behind the derived columns.
+
+**The fix (this commit).** `fetch_eod_venue.py` and `fetch_eod_settled.py` now pull Nasdaq over
+`urllib` with a plain `Mozilla/5.0` User-Agent. The capability markers (`EOD_SETTLE_V1` /
+`EOD_SETTLE_V2`) are unchanged, so the skill's run-time fetch ladder still accepts them.
+
+**The rule, for the whole fleet.** *An "unreachable" verdict must be proved with a transport that
+is known to work on that host.* `api.nasdaq.com` accepts a plain `Mozilla/5.0` UA, silently
+blocks the `Chrome/120.0.0.0` UA, and drops HTTP/2 from this egress. Any routine that published
+an "the Nasdaq origin is unreachable from the Cloud egress" claim (e.g. cron #08's 2026-12-24
+note) should re-test with the plain UA before publishing it - and a transport failure must never
+be reported as an endpoint outage.
+
+**Also measured on the 2026-12-24 fire.**
+
+- The exchange's consolidated historical table (`/api/quote/{SYM}/historical`) **is** reachable
+  over urllib, but it had not yet published the session's row: the pull resolved **0 of 4,857**
+  records, and a direct AAPL probe over a 2026-12-17..12-24 window returned rows only through
+  12/23. The run therefore shipped on the venue's settled print and the Coverage table names
+  the venue as the close basis (the 2026-12-04 rule, unchanged).
+- **The session was a HALF SESSION.** The exchange's own stamp reads *"Closed at Dec 24, 2026
+  1:00 PM ET"* on **4,801 of the 4,802** settled prints, and SPY's last 1-minute bar is stamped
+  18:00Z (13:00 ET). Christmas Eve, a 3.5-hour session. The report carries the short-session
+  `rel_volume` caveat: the median `rel_volume` is **0.32** against **0.65** on the prior full
+  session - the session length, not liquidity.
+- Universe 4,857 (prior 4,862; `BCCQ`, `BEPC`, `CABO`, `LVWR`, `RACC` are absent from the
+  vendor's `general_info` altogether). The settle probe settled in **2 rounds** with 0 symbol
+  changes after pass 1 - a half-day session settles hours before the 16:00 ET fire.
+  **4,654 CONFIRMED / 192 UNCONFIRMED / 11 NO_BAR**; 48 `EX_DISTRIBUTION`,
+  12 `PRIOR_CLOSE_SUPERSEDED`, 2 `SPLIT_ADJUSTED`; the gate passed 34/34.
+- The bridge's universe-wide `market-recap` cross-read could **not** run: the Pipeworx BYO
+  allowance for this egress was already exhausted ("Daily limit reached for the BYO key tier
+  (200 tool calls/day)") after the vendor sweep spent 25 calls and 6 more cross-read calls
+  succeeded. It is a third opinion, not a requirement - the venue print plus Yahoo's 1-minute
+  final bar are the close of record and the independent reading.

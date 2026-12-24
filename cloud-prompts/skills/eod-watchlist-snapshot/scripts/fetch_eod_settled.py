@@ -67,8 +67,7 @@ MARKER = "EOD_SETTLE_V2"
 WIRE = {"chart": 0, "spark": 0, "venue": 0}
 
 HOSTS = ("https://query2.finance.yahoo.com", "https://query1.finance.yahoo.com")
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+UA = "Mozilla/5.0"  # 2026-12-24: the Chrome/120 UA is silently blocked by api.nasdaq.com
 NASDAQ_INFO = "https://api.nasdaq.com/api/quote/%s/info?assetclass=stocks"
 
 # The index proxies and the sector ETFs are NOT in the vendor's equity universe
@@ -259,6 +258,23 @@ def fetch_spark_batch(tickers: list, session: str, throttle: Throttle,
     return out
 
 
+def _nasdaq_json(url: str, timeout: float = 20.0) -> dict:
+    # Pull a Nasdaq JSON endpoint over urllib.
+    #
+    # curl CANNOT reach api.nasdaq.com from the Cloud egress (exit 92 under HTTP/2, exit
+    # 28 under HTTP/1.1), and the Chrome/120 User-Agent the scripts used is SILENTLY
+    # BLOCKED even over urllib (every request hangs until its timeout). A plain
+    # "Mozilla/5.0" UA over urllib returns HTTP 200 in 0.1-0.6 s - measured 2026-12-24:
+    # 38/38 sampled symbols and 4,802/4,857 settled prints over the full universe. So
+    # the venue outage recorded on 2026-12-21 and 2026-12-23 was a CLIENT defect, not an
+    # endpoint outage.
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                               "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace") or "{}")
+
+
 def fetch_venue(ticker: str) -> float | None:
     """The venue's settled print (Nasdaq's consolidated record), or None.
 
@@ -277,10 +293,7 @@ def fetch_venue(ticker: str) -> float | None:
     sym = nasdaq_form(ticker)
     url = NASDAQ_INFO % sym.replace("^", "%5E")
     try:
-        p = subprocess.run(["curl", "-s", "--max-time", "20", "-A", UA,
-                            "-H", "Accept: application/json", url],
-                           capture_output=True, text=True)
-        doc = json.loads(p.stdout or "{}")
+        doc = _nasdaq_json(url, timeout=20.0)
     except Exception:  # noqa: BLE001
         return None
     data = doc.get("data") or {}
