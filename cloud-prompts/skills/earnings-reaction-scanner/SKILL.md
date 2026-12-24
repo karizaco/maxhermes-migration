@@ -178,11 +178,17 @@ tag.
 
 #### When the calendar does not answer (2026-12-24)
 
-`api.nasdaq.com` has been **unreachable from this egress since 2026-12-18** —
-the TLS handshake completes and the response never arrives (curl exit 92 under
-HTTP/2, exit 28 under HTTP/1.1), on the API and on `www.nasdaq.com`, and from
-the host-side `web_fetch` too. It is a blocked ORIGIN, not a rate limit and
-not "no data". Four rules, all implemented in the pipeline:
+**CORRECTION 2026-12-24 — `api.nasdaq.com` is NOT blocked from this egress.**
+The "unreachable since 2026-12-18" note was a CLIENT defect: `curl` exits 92 under
+HTTP/2 and 28 under HTTP/1.1, and the `Chrome/120.0.0.0` User-Agent is silently
+blocked even over `urllib` (every request hangs to its timeout, 0 bytes). Over
+`urllib` with a **plain `Mozilla/5.0` UA** the calendar answers **HTTP 200 in
+0.07 s** (measured 2026-12-24, `/api/calendar/earnings?date=2026-12-28`), as do
+`/api/marketmovers` (0.98 s), `/api/quote/{SYM}/dividends` (0.05 s) and
+`/api/quote/{SYM}/info` (0.1-0.6 s, 38/38 sampled symbols). **Re-probe the
+calendar with a plain UA over `urllib` before treating it as silent** — and keep
+the four fallback rules below, because they are what make a genuinely silent
+calendar survivable rather than because the calendar is expected to be down.
 
 1. **The tier never depends on the calendar alone.** When the calendar is
    silent, `event_freshness()` falls back to the screener's own fields: a

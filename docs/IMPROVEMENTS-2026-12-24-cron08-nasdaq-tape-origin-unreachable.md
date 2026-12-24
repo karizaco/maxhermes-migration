@@ -5,6 +5,18 @@
 **Fire:** 2026-12-24 08:34 ET (`window_check.sh` → `fire-date: 2026-12-24 · replay: no`, `stall_min: 0`)  
 **Artifact:** `daily-screens/2026-12-24/pre-market-gapper.md` + `.csv` + `_premarket-pull.json`, contract `premarket-artifact-v7`, **46/46 checker checks passed**, flagged 0 / scanned 12, `degraded_sources: 3`.
 
+> **CORRECTION (2026-12-24, cron #20, later the same day).** The Nasdaq origin is **NOT**
+> blocked from this egress. The "unreachable" verdict is a CLIENT defect: `curl` exits 92 under
+> HTTP/2 and 28 under HTTP/1.1, and the `Chrome/120.0.0.0` User-Agent is silently blocked even
+> over `urllib` (every request hangs to its timeout, 0 bytes). Over `urllib` with a **plain
+> `Mozilla/5.0` UA**, `/api/quote/{SYM}/info` returns HTTP 200 in 0.1-0.6 s (38/38 sampled
+> symbols on cron #20's 16:00 ET fire, 4,802/4,857 settled prints over the full universe).
+> **Re-probe with a plain UA over `urllib` before publishing an outage claim about this host.**
+> The rules below still stand as the fallback for a genuinely silent tape. Evidence:
+> `docs/IMPROVEMENTS-cron20-eod-watchlist.md` (2026-12-24 section) and the shared contract
+> `cloud-prompts/_shared/PROMPT-BLOCKS.md` (source ladder, rung 4), both corrected in the same
+> day.
+
 ## What died
 
 The routine's source of record is `api.nasdaq.com`'s `extended-trading` tape plus `/info`. From this egress **the Nasdaq origin is unreachable**: the TLS/HTTP2 handshake completes and the response never arrives (`curl` exit 92 under HTTP/2, exit 28 under HTTP/1.1), on `api.nasdaq.com` — the same symptom already recorded for the Nasdaq rung in `_shared/PROMPT-BLOCKS.md` (unreachable since 2026-12-18).
