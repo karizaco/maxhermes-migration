@@ -143,30 +143,67 @@ measured points (the open, the 10:00 / 12:00 marks, and the last print before th
 it is not a settle, so the "no US rows" rule is not violated: nothing here is labelled a
 close, and no US price is published as one.
 
-- Compute it with the shared helper, which rebuilds the intraday path from 5-minute bars:
+### THE PROCEDURE - three shared helpers, fetched at RUN time
+
+The helpers live in `cloud-prompts/_shared/` and were WORKSPACE-LOCAL until 2026-12-23,
+which meant a fresh sandbox silently lost the whole section while the artifact still passed
+the checker (the checker does not REQUIRE `## US gap path` - it only forbids the US
+sections). **Fetch all three, and check them BEFORE you build anything.**
 
 ```bash
-python3 /workspace/preopen_feed.py merge --date <YYYY-MM-DD> --symbols <A,B,C>
+cd /workspace
+S=https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/cloud-prompts/_shared
+for F in preopen_feed.py us_gap_path.py render_gap_path.py build_us_refs.py; do
+  [ -s "/workspace/$F" ] || curl -sSL --max-time 30 -o "/workspace/$F" "$S/$F"
+done
+for F in preopen_feed.py us_gap_path.py render_gap_path.py build_us_refs.py; do
+  [ -s "/workspace/$F" ] || echo "MISSING HELPER: $F"
+done
+python3 -c "import sys;[compile(open(f).read(),f,'exec') for f in ('/workspace/us_gap_path.py','/workspace/render_gap_path.py','/workspace/build_us_refs.py')];print('helpers ok')"
 ```
 
-  It publishes, per name, the **premarket % / 09:30 % / 10:00 % / 12:00 % / now %** path, a
-  **verdict** (`reverse` | `faded` | `held` | `no_move`) and - new on 2026-12-02 - the
-  **give-back %**: how much of the opening move is gone, as a continuous number beside the
-  binary verdict. The verdict asks "did half survive?", which cannot tell "holding" from
-  "fading slowly"; the give-back is the trajectory. Measured 2026-12-02, GTLB had **36.8%**
-  of its gap given back at 09:50 while the verdict still read `held`.
-- **Publish the give-back for every US name the morning scan covered**, in a
-  **`## US gap path` section** of the settlement artifact, with the ticker, the open %, the
-  path marks, the give-back %, and the verdict. It is a DESCRIPTOR: no name is dropped or
-  re-ranked for a high give-back, and a name whose give-back is material is marked
-  **fading in progress**.
-- **The bell is the decision point.** The question is whether the gap **held into the bell**,
-  so the path must be recomputed at the **16:00 close** from the same 5-minute series - take
-  the last bar at or before 16:00 as the bell. A 12:15 read is a mid-session snapshot and
-  must be labelled as one, never as the settled outcome.
-- **The give-back is not a filter either.** A name that faded out of the US session may still
-  be the morning move worth reviewing, so it stays published with its give-back; the reader
-  sees the trajectory and decides.
+**If any helper is missing or does not compile: do NOT improvise the section.** Publish the
+settlement artifact WITHOUT the `## US gap path` section, add ONE degraded source
+(`helpers.gap_path_unavailable - <file>: <why>`), and say so in `### Method & caveats`
+and in the reply. A missing helper that goes unreported is the failure mode this step exists
+to kill - it is exactly how the section went missing before.
+
+Then build the section, in this order:
+
+```bash
+D=$(TZ=America/New_York date +%F)
+# 1. the MORNING BOARD's pre-market prints and reference closes
+python3 /workspace/build_us_refs.py   --artifact /workspace/earnings/$D-reactions.md --out /workspace/us_ref_close.json
+# 2. the path itself (5-minute bars; the 'now' mark; the bell bar)
+SYM=$(python3 -c "import json;print(','.join(json.load(open('/workspace/us_ref_close.json')).keys()))")
+python3 /workspace/us_gap_path.py --date $D --symbols "$SYM"   --out /workspace/gap_path_raw.json --refs /workspace/us_ref_close.json
+# 3. splice the section into the settled artifact
+python3 /workspace/render_gap_path.py   --artifact /workspace/earnings/$D-reactions-settled.md   --morning /workspace/earnings/$D-reactions.md --raw /workspace/gap_path_raw.json
+```
+
+**What the section must say, and what it must not:**
+
+- **The pre-market column is the MORNING BOARD's** (`Pre-mkt % @08:00`), not a live scanner
+  print taken at read time - they are two different prints of the same move, and the reader
+  compares this artifact with the 08:00 board (measured 2026-12-22: PEPG read 19.41% live
+  against 17.58% on the board). The helpers take the board's number; never substitute a
+  live one.
+- **The give-back is measured from the 09:30 OPEN**, and the second measure is the
+  **pre-market-to-open give-back** (`Gone before the bell`) - what the morning board's gap
+  lost BEFORE the session started. Both are published; neither is a filter.
+- **The fading counts are SCOPED.** A name whose opening move was inside the 2% noise band
+  has no gap to give back: its give-back cell is the helper's arithmetic, not a fade. Count
+  "fading in progress" among the names that opened with a REAL gap, and publish the
+  all-names count beside it with its scope (measured 2026-12-22 at the 12:15 read: 7 of the
+  91 names that opened with a real gap had given back more than 25%, and 16 of all 123 - the
+  extra 9 opened inside the band). The same rule counts the pre-market gap: 37 of 123 names
+  had more than a quarter of the pre-market move gone by the open.
+- **The read is MID-SESSION.** The US cash session is open at 12:15 ET, so the last point is
+  a snapshot and must be labelled as one - never as the settled outcome. The bell (the last
+  bar at or before 16:00) has NOT been read at this fire.
+- **The give-back is a DESCRIPTOR:** no name is dropped or re-ranked for a high give-back,
+  and a name whose give-back is material is marked **fading in progress**.
+
 **No catalyst research happens in this slot.** The settlement artifact reuses the morning's
 catalyst file (`/workspace/catalog/catalysts/<date>.md`), which the 08:00 ET run already filled in.
 Do **not** run web searches here, and do **not** rewrite the catalog file.
