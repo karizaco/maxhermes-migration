@@ -76,7 +76,11 @@ def main():
     ap.add_argument("--artifact", required=True)
     ap.add_argument("--morning", required=True)
     ap.add_argument("--raw", required=True)
+    ap.add_argument("--mode", choices=("path", "bell"), default="path",
+                    help="path = the 12:15 ET mid-session read; bell = the 16:00 ET "
+                         "settled close (the last bar at or before 16:00)")
     args = ap.parse_args()
+    bell_mode = (args.mode == "bell")
 
     raw = json.load(open(args.raw, encoding="utf-8"))
     rows = {r["ticker"]: r for r in raw["rows"]}
@@ -117,11 +121,17 @@ def main():
     A = L.append
     A("## US gap path")
     A("")
-    A(f"- Read at {read_str} from 5-minute bars (Yahoo chart API). The US cash session is")
-    A("  OPEN at 12:15 ET, so this is a PATH - measured points along the session - and")
-    A("  never a close. The 16:00 bell has NOT been read: the 'Now %' column is a")
-    A("  MID-SESSION SNAPSHOT (the last 5-minute bar at or before the read), and the")
-    A("  path must be recomputed at the bell before it is read as the settled outcome.")
+    if bell_mode:
+        A(f"- Read at {read_str} from 5-minute bars (Yahoo chart API). The 16:00 bell HAS")
+        A("  been read: the last point is the SETTLED session close (the last 5-minute bar")
+        A("  at or before 16:00 ET), so the give-back below is the SETTLED OUTCOME - how much")
+        A("  of the opening move survived the session - and not a mid-session snapshot.")
+    else:
+        A(f"- Read at {read_str} from 5-minute bars (Yahoo chart API). The US cash session is")
+        A("  OPEN at 12:15 ET, so this is a PATH - measured points along the session - and")
+        A("  never a close. The 16:00 bell has NOT been read: the 'Now %' column is a")
+        A("  MID-SESSION SNAPSHOT (the last 5-minute bar at or before the read), and the")
+        A("  path must be recomputed at the bell before it is read as the settled outcome.")
     A(f"- {len(measured)} of {len(order)} US names from the 08:00 ET scan are measured here,")
     A("  in the scan's own order. 'Pre-mkt % @08:00' is the move the MORNING BOARD")
     A("  published, not a live scanner print taken at read time, so this table and the")
@@ -140,7 +150,8 @@ def main():
     A("  give-back. A name that faded out of the session may still be the morning move")
     A("  worth reviewing, so it stays published with its trajectory.")
     A("")
-    A("| Ticker | Pre-mkt % @08:00 | 09:30 % | 10:00 % | 12:00 % | Now % | Give-back % | "
+    nowcol = "Bell % 16:00" if bell_mode else "Now %"
+    A(f"| Ticker | Pre-mkt % @08:00 | 09:30 % | 10:00 % | 12:00 % | {nowcol} | Give-back % | "
       "Gone before the bell % | Verdict | Note |")
     A("|---|---|---|---|---|---|---|---|---|---|---|")
     for t in measured:
@@ -178,11 +189,17 @@ def main():
     # The TL;DR bullet: drop any earlier one, then add this run's.
     art = re.sub(r"^- US gap path[^\n]*\n", "", art, flags=re.M)
     art = re.sub(r"^- \d+ US names opened with a real gap;[^\n]*\n", "", art, flags=re.M)
-    bullet = (f"- US gap path: {len(measured)} US names from the 08:00 ET scan carry their "
-              f"pre-market move, their open and the share of the opening move still standing "
-              f"at the read; {gt25} of the {len(real_gap)} that opened with a real gap have "
-              f"given back more than 25% of it. The US session is open, so this is a "
-              f"mid-session path, not a close.")
+    if bell_mode:
+        bullet = (f"- US gap path at the bell: {len(measured)} US names from the 08:00 ET "
+                  f"scan, with the SETTLED 16:00 close beside the open; {gt25} of the "
+                  f"{len(real_gap)} that opened with a real gap gave back more than 25% of "
+                  f"it by the bell and {rev} reversed outright.")
+    else:
+        bullet = (f"- US gap path: {len(measured)} US names from the 08:00 ET scan carry their "
+                  f"pre-market move, their open and the share of the opening move still standing "
+                  f"at the read; {gt25} of the {len(real_gap)} that opened with a real gap have "
+                  f"given back more than 25% of it. The US session is open, so this is a "
+                  f"mid-session path, not a close.")
     art = re.sub(r"(- Biggest settled EU/UK move:[^\n]*\n)",
                  lambda m: m.group(1) + bullet + "\n", art, count=1)
 
