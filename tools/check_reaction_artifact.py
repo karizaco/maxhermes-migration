@@ -166,24 +166,63 @@ NYSE_HOLIDAYS_2026 = {
 # the session open, some by the close), so its missing-Friday pattern is a
 # LABELLING ARTEFACT and not a closure. ireland and greece are absent because
 # Yahoo carries no coverage for .IR/.AT lines.
+
+# --- 2026-12-24 Christmas Eve closures --- ADDED 2026-12-24 by the 16:05 ET
+# bell slot (cron #15c) on 2026-12-24. The table above was DERIVED on
+# 2026-11-16, so it cannot know a closure after that date, and the settlement
+# pass then rejected 23 HONEST rows that report the 12-23 session because the
+# venue did not trade on the artifact's own date. The dates below were derived
+# by this table's OWN method (two liquid reference symbols per venue; a date
+# counts as a closure only if BOTH missed it):
+#   sweden KABE-B.ST+VISC.ST, poland MRB.WA+ROB.WA, germany CHG.DE+RHM.DE,
+#   greece MOH.AT+AKTR.AT, norway BMA.OL+HUNT.OL, italy BFG.MI+ISP.MI,
+#   switzerland AEVS.SW+NESN.SW, denmark SOLAR-B.CO+MAERSK-B.CO
+# Control group - these DID trade on 2026-12-24, so they are NOT closed and
+# must not be listed: uk IMB.L+SER.L+CMCX.L+BTRW.L, france RF.PA+SOI.PA+ABVX.PA
+# This entry TIGHTENS the gate: a row claiming session 2026-12-24 on one of
+# these venues now fails the "closed that day" rule.
+# CHRISTMAS EVE - 2026-12-24 (added 2026-12-24 by cron #15b's settlement pass).
+# Eight EU venues were CLOSED on Thursday 24 December 2026, so their last session
+# was 2026-12-23 and a settlement artifact dated 2026-12-24 must publish that
+# earlier session honestly - the "a venue that did not trade on the artifact's
+# date" exception the REFCLOSE rule above describes. DERIVED FROM THE DATA by
+# this file's own two-symbol rule: Yahoo carries NO 2026-12-24 daily bar for at
+# least two liquid names per venue (23 names in all) - Sweden (KABE-B.ST,
+# VOLV-B.ST, ERIC-B.ST), Norway (ENDUR.OL, EQNR.OL, NEL.OL), Poland (MRB.WA,
+# PKO.WA, CDR.WA), Germany (CHG.DE, SAP.DE, SIE.DE), Greece (MOH.AT, TITC.AT),
+# Switzerland (AEVS.SW, NESN.SW, NOVN.SW), Italy (BFG.MI, ENEL.MI, ISP.MI) and
+# Denmark (SOLAR-B.CO, MAERSK-B.CO, NOVO-B.CO) - while the LSE (IMB.L) and
+# Euronext Paris (RF.PA) DO carry a 2026-12-24 bar. The TradingView scanner
+# agrees independently: for 15 of those names it still reports the 2026-12-23
+# close AND the 2026-12-23 change, while IMB.L, RF.PA and ABVX.PA report a
+# 2026-12-24 print, so the session really did not happen for the eight venues
+# above. uk and france are deliberately NOT listed: both traded on 2026-12-24.
+#
+# NO FUTURE DATE IS ADDED - a closure may only be listed once it has been
+# observed. 2026-12-25 and 2026-12-26 (Christmas Day, Boxing Day) are not
+# observed yet and are deliberately absent; the 2026-12-25 fire is skipped by
+# the NYSE holiday guard in window_check.sh in any case.
+#
+# VENUE_CALENDAR_PATCH: christmas-eve-2026-12-24
+#
 VENUE_HOLIDAYS = {
     "uk": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31"},
-    "germany": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
+    "germany": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24"},
     "france": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "netherlands": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "belgium": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "portugal": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "ireland": {},
-    "italy": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
-    "switzerland": {"2026-01-01", "2026-01-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25"},
+    "italy": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24"},
+    "switzerland": {"2026-01-01", "2026-01-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24"},
     "spain": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
-    "sweden": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19"},
-    "norway": {"2026-01-01", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25"},
-    "denmark": {"2026-01-01", "2026-03-23", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-14", "2026-05-15", "2026-05-25", "2026-06-05"},
+    "sweden": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19", "2026-12-24"},
+    "norway": {"2026-01-01", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24"},
+    "denmark": {"2026-01-01", "2026-03-23", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-14", "2026-05-15", "2026-05-25", "2026-06-05", "2026-12-24"},
     "finland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19"},
-    "poland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-06-04", "2026-11-11"},
+    "poland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-06-04", "2026-11-11", "2026-12-24"},
     "austria": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-10-26"},
-    "greece": {},
+    "greece": {"2026-12-24"},
 # The APAC calendars are PUBLISHED for reference only: the APAC bar labels do not
 # share the EU convention (the label shift is unverified per venue), so they never
 # tighten a floor.
