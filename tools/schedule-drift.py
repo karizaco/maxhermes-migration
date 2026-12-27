@@ -1191,6 +1191,35 @@ def check_prompt_drift(tasks, repo_dir):
     return findings, checked
 
 
+def check_disabled(tasks, EXPECTED):
+    """Routines the ground truth expects to fire that the scheduler has switched OFF.
+
+    Measured 2026-12-24: cron #17 (`50 9,15 * * 1-5`) flipped to `enabled: false`,
+    `next_run: 0` between its 09:50 fire and 17:10 ET with no cron_update anywhere - the
+    run's own reply said the task had "fired 50 times" and been "auto-paused". Its
+    schedule and timezone were untouched, so the schedule check above saw nothing, and
+    the pre-close board, the settlement and the next open board simply stopped. A paused
+    routine is the one failure this guard could not see.
+
+    Not repairable here: `enabled` cannot be sent through cron_update (the transport
+    coerces it to a string and validation fails), so this is REPORT-only. A ground-truth
+    entry with `"enabled": false` is a deliberate pause and is not a finding.
+    """
+    out = []
+    for t in tasks:
+        name = urllib.parse.unquote(t.get("cron_name", ""))
+        entry = EXPECTED.get(name)
+        if entry is None or entry.get("enabled") is False:
+            continue
+        en = t.get("enabled")
+        off = en is False or (isinstance(en, str) and en.strip().lower() == "false")
+        if off:
+            out.append({"task_id": t.get("task_id"), "cron_name": name,
+                        "next_run": t.get("next_run"),
+                        "run_count": t.get("run_count")})
+    return out
+
+
 def check_session_modes(tasks, EXPECTED):
     """L1: live session.mode (and session BINDING) vs the ground truth.
 
@@ -1539,6 +1568,7 @@ def main():
             missing.append(name)
 
     mode_findings, binding_findings = check_session_modes(tasks, EXPECTED_ALL)
+    disabled = check_disabled(tasks, EXPECTED_ALL)
 
     roster = check_roster(tasks, EXPECTED_ROSTER)
 
@@ -1652,13 +1682,14 @@ def main():
               "spec_checked": len(spec_checked),
               "spec_error": spec_error,
               "run_chunk_files": run_files,
+              "disabled_findings": disabled,
               "checked": len(seen), "repaired": []}
 
     if args.repair and drift:
         report["repaired"] = repair(drift)
 
     lint_problems = lint_shared_scripts(repo_dir=repo_dir)
-    findings = bool(drift or unknown or missing or mode_findings or binding_findings
+    findings = bool(drift or unknown or missing or disabled or mode_findings or binding_findings
                      or live_reuse or lint_problems or spec_findings or spec_error
                      or not roster["match"])
 
@@ -1680,6 +1711,11 @@ def main():
             print(f"UNKNOWN  {n}  (not in the ground truth -- add it or ignore)")
         for n in missing:
             print(f"MISSING  {n}  (in the ground truth but not on the scheduler)")
+        for x in disabled:
+            print(f"DISABLED  {x['cron_name']}  (task_id {x['task_id']}, next_run "
+                  f"{x['next_run']}, run_count {x['run_count']}) -- the scheduler has switched "
+                  f"it OFF; it will not fire. NOT repairable by this guard: re-enable it in "
+                  f"the app, then re-run this check")
         if not roster["match"]:
             print(f"ROSTER  {roster['live']} live / {roster['expected']} expected -- the "
                   f"two must be equal or a routine is being checked by nothing")
@@ -1768,7 +1804,7 @@ def main():
             elif s["kind"] == "SPEC-PATH-MISMATCH":
                 print(f"SPEC-PATH-MISMATCH  {s['cron_name']}: {s['reason']}")
         print(f"RESULT: schedule_drift={len(drift)} unknown={len(unknown)} "
-              f"missing={len(missing)} session_mode={len(mode_findings)} "
+              f"missing={len(missing)} disabled={len(disabled)} session_mode={len(mode_findings)} "
               f"conv_reuse_live={len(live_reuse)} conv_reuse_historical={len(hist_reuse)} "
               f"roster={roster['live']}/{roster['expected']} "
               f"spec_findings={len(spec_findings)} prompt_drift={len(prompt_findings)} "
@@ -1778,6 +1814,9 @@ def main():
         # agent's initiative. Copy them verbatim.
         print("--- REPLY BLOCK (copy these lines into the reply verbatim) ---")
         print(f"roster: {roster['live']} live / {roster['expected']} expected")
+        for x in disabled:
+            print(f"DISABLED {x['cron_name']}: enabled=false, next_run={x['next_run']} "
+                  f"(task_id {x['task_id']}) -- it will not fire until re-enabled in the app")
         if not roster["match"]:
             print(f"ROSTER MISMATCH: {roster['live']} live / {roster['expected']} expected")
             for n in roster["in_live_not_expected"]:
