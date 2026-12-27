@@ -20,7 +20,9 @@ to, so the conversation list stays scannable.
 
 ## SCHEDULE
 - Original local schedule: `0 6 * * 1-5` America/New_York — 06:00 ET, Mon-Fri.
-- Deployed schedule: `0 6 * * 1-5` America/New_York — 06:00 ET, Mon-Fri.
+- Deployed schedule: `30 3 * * 1-5` America/New_York — 03:30 ET, Mon-Fri (moved from 06:00 ET on
+  2026-12-27: the 05:00-10:00 ET Token Plan window ran out on 6 of 16 weekdays, and this routine was
+  its largest early consumer).
 - The skill pairs with the pre-market brief, cron #26, which fires 08:30 ET (`30 8 * * 1-5`) —
   2h30m after this routine. This artifact must land on disk BEFORE that brief reads it.
   (#26 originally fired 07:37 ET; it was moved to 08:30 ET on 2026-10-31.)

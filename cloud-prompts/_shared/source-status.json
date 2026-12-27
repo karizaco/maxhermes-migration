@@ -21,79 +21,183 @@
   "review_after": "2027-01-03",
   "sources": {
     "ntrt-backend": {
-      "status": "retired", "use": "skip", "since": "2026-11-10", "last_verified": "2026-12-24",
-      "affects": ["25"],
+      "status": "retired",
+      "use": "skip",
+      "since": "2026-11-10",
+      "last_verified": "2026-12-24",
+      "affects": [
+        "25"
+      ],
       "fallback": "Mode B - the TradingView-scanner screener fallback, run as the primary",
-      "evidence": ["ntrt/2026-12-24.md (Mode B: GET /health -> HTTP 000)", "every ntrt/2026-12-*.md file (17 of 17) ran Mode B"],
+      "evidence": [
+        "ntrt/2026-12-24.md (Mode B: GET /health -> HTTP 000)",
+        "every ntrt/2026-12-*.md file (17 of 17) ran Mode B"
+      ],
       "note": "The backend is not reachable from the Cloud egress. Re-enable (status ok, use primary) only when a reachable endpoint exists and one probe answers."
     },
     "xai-grok-live-search": {
-      "status": "retired", "use": "skip", "since": "2026-11-11", "last_verified": "2026-12-24",
-      "affects": ["92a", "92b"],
+      "status": "retired",
+      "use": "skip",
+      "since": "2026-11-11",
+      "last_verified": "2026-12-24",
+      "affects": [
+        "92a",
+        "92b"
+      ],
       "fallback": "Pipeworx grounded answers + SEC EDGAR (preopen_capture.py already runs without xAI)",
-      "evidence": ["cloud-prompts/_shared/preopen_capture.py docstring: search_parameters returns HTTP 410 'Live search is deprecated'"],
+      "evidence": [
+        "cloud-prompts/_shared/preopen_capture.py docstring: search_parameters returns HTTP 410 'Live search is deprecated'"
+      ],
       "note": "Do not report 'Grok 0 (HTTP 410)' as a per-run degradation."
     },
     "nasdaq-api": {
-      "status": "ok", "use": "primary", "since": "2026-12-24", "last_verified": "2026-12-24",
-      "affects": ["08", "15", "20", "26"],
+      "status": "ok",
+      "use": "primary",
+      "since": "2026-12-24",
+      "last_verified": "2026-12-27",
+      "affects": [
+        "08",
+        "15",
+        "20",
+        "26"
+      ],
       "client": "urllib with User-Agent 'Mozilla/5.0' exactly. curl exits 92/28 and Chrome-like User-Agents (Chrome/120, Chrome/122) are SILENTLY blocked - the request hangs to its timeout.",
-      "evidence": ["maxhermes-migration 3e7ac4a (cron #20: 38/38 symbols 200 in 0.1-0.6 s with the plain UA)", "maxhermes-migration d26724f"],
+      "evidence": [
+        "maxhermes-migration 3e7ac4a (cron #20: 38/38 symbols 200 in 0.1-0.6 s with the plain UA)",
+        "maxhermes-migration d26724f",
+        "mcp-health/2026-W52.md: market-movers endpoint back, 200 with real tables"
+      ],
       "note": "The 2026-12-18 .. 2026-12-23 'Nasdaq unreachable' reports were a client defect, not an outage. #08's premarket_pull.py moved to the plain UA on 2026-12-27 - unverified until its next fire."
     },
     "yahoo-finance-json": {
-      "status": "degraded", "use": "fallback", "since": "2026-11-15", "last_verified": "2026-12-20",
-      "affects": ["10", "12", "22"],
+      "status": "degraded",
+      "use": "fallback",
+      "since": "2026-11-15",
+      "last_verified": "2026-12-20",
+      "affects": [
+        "10",
+        "12",
+        "22"
+      ],
       "client": "a browser User-Agent; bare requests get HTTP 429. The crumb endpoint 429s under load.",
-      "evidence": ["mcp-health/2026-W51.md", "weekly/2026-12-20-preview.md (Yahoo crumb 429)"],
+      "evidence": [
+        "mcp-health/2026-W51.md",
+        "weekly/2026-12-20-preview.md (Yahoo crumb 429)"
+      ],
       "note": "Availability varies by egress and by hour - try it, fall through on 429/401, never report it as a standing fact."
     },
     "cboe-delayed-quotes": {
-      "status": "down", "use": "fallback", "since": "2026-11-19", "last_verified": "2026-12-23",
-      "affects": ["07", "08", "10"],
+      "status": "down",
+      "use": "fallback",
+      "since": "2026-11-19",
+      "last_verified": "2026-12-23",
+      "affects": [
+        "07",
+        "08",
+        "10"
+      ],
       "fallback": "the TradingView scanner / market-recap quotes",
-      "evidence": ["daily-screens/2026-12-23/*.md: 'Cboe delayed-quote CDN answered HTTP 403 from this egress' (14 files, 2026-12-2x)"]
+      "evidence": [
+        "daily-screens/2026-12-23/*.md: 'Cboe delayed-quote CDN answered HTTP 403 from this egress' (14 files, 2026-12-2x)"
+      ]
     },
     "marketdata-app": {
-      "status": "gated", "use": "skip", "since": "2026-12-20", "last_verified": "2026-12-20",
+      "status": "ok",
+      "use": "fallback",
+      "since": "2026-12-27",
+      "last_verified": "2026-12-27",
       "affects": [],
-      "evidence": ["mcp-health/2026-W51.md: re-gated, 'This pack has no platform key'"],
-      "note": "Un-gated for one week (W50) and re-gated in W51. Do not adopt it as a quote path."
+      "client": "pass a NON-EMPTY `_apiKey` argument (any placeholder): the gateway injects its platform key only then. Omitting it, or passing it empty, answers auth_required 'This pack has no platform key'.",
+      "evidence": [
+        "mcp-health/2026-W52.md: OK with _apiKey placeholder (AAPL bid/ask), auth_required without it - the W51 'RE-GATED' was a probe-shape artifact"
+      ],
+      "note": "Not gated. A quote/IV fallback, not adopted by any routine yet."
     },
     "flashalpha": {
-      "status": "gated", "use": "skip", "since": "2026-12-20", "last_verified": "2026-12-20",
+      "status": "ok",
+      "use": "fallback",
+      "since": "2026-12-27",
+      "last_verified": "2026-12-27",
       "affects": [],
-      "evidence": ["mcp-health/2026-W51.md: re-gated, 'This pack has no platform key'"]
+      "client": "pass a NON-EMPTY `_apiKey` argument (any placeholder): the gateway injects its platform key only then. Omitting it, or passing it empty, answers auth_required 'This pack has no platform key'.",
+      "evidence": [
+        "mcp-health/2026-W52.md: OK with _apiKey placeholder (AAPL bid/ask), auth_required without it - the W51 'RE-GATED' was a probe-shape artifact"
+      ],
+      "note": "Not gated. An options-IV fallback, not adopted by any routine yet."
     },
     "twelvedata": {
-      "status": "ok", "use": "fallback", "since": "2026-12-20", "last_verified": "2026-12-20",
+      "status": "ok",
+      "use": "fallback",
+      "since": "2026-12-20",
+      "last_verified": "2026-12-27",
       "affects": [],
-      "evidence": ["mcp-health/2026-W51.md: key-free, AAPL close 337.76 vol 146.1M"],
+      "evidence": [
+        "mcp-health/2026-W51.md: key-free, AAPL close 337.76 vol 146.1M",
+        "mcp-health/2026-W52.md: OK, AAPL 345.67"
+      ],
       "note": "Candidate equity quote/timeseries fallback. Not adopted by any routine yet - measure it inside one routine before relying on it."
     },
     "hkex-exdate-register": {
-      "status": "degraded", "use": "fallback", "since": "2026-12-01", "last_verified": "2026-12-22",
-      "affects": ["02"],
+      "status": "degraded",
+      "use": "fallback",
+      "since": "2026-12-01",
+      "last_verified": "2026-12-22",
+      "affects": [
+        "02"
+      ],
       "fallback": "the etnet indexed snapshot",
-      "evidence": ["asia-pre-market/2026-12-*.md: degraded on 6 of the last 12 sessions"]
+      "evidence": [
+        "asia-pre-market/2026-12-*.md: degraded on 6 of the last 12 sessions"
+      ]
     },
     "us-agency-release-calendars": {
-      "status": "down", "use": "fallback", "since": "2026-10-21", "last_verified": "2026-12-23",
-      "affects": ["13", "14"],
+      "status": "down",
+      "use": "fallback",
+      "since": "2026-10-21",
+      "last_verified": "2026-12-23",
+      "affects": [
+        "13",
+        "14"
+      ],
       "fallback": "web search (the artifact must say _source: web_fallback)",
-      "evidence": ["macro-calendar/2026-12-20-week-ahead.md: BLS schedule blocked, DOL schedule blocked, TreasuryDirect/FiscalData APIs unavailable"]
+      "evidence": [
+        "macro-calendar/2026-12-20-week-ahead.md: BLS schedule blocked, DOL schedule blocked, TreasuryDirect/FiscalData APIs unavailable"
+      ]
     },
     "pipeworx-bridge-quota": {
-      "status": "degraded", "use": "primary", "since": "2026-12-24", "last_verified": "2026-12-24",
-      "affects": ["09", "16", "92a", "92b"],
+      "status": "degraded",
+      "use": "primary",
+      "since": "2026-12-24",
+      "last_verified": "2026-12-24",
+      "affects": [
+        "09",
+        "16",
+        "92a",
+        "92b"
+      ],
       "client": "the daily quota is PER PACK - a spent pack does not mean the bridge is down",
-      "evidence": ["maxhermes-migration 0b9bb80 (cron #09 2026-12-24: bridge quota is per-pack, the enrichment pass dropped 80 symbols)"]
+      "evidence": [
+        "maxhermes-migration 0b9bb80 (cron #09 2026-12-24: bridge quota is per-pack, the enrichment pass dropped 80 symbols)"
+      ]
     },
     "platform-token-plan": {
-      "status": "degraded", "use": "primary", "since": "2026-11-05", "last_verified": "2026-12-24",
-      "affects": ["07", "17", "26b", "92a", "92b"],
+      "status": "degraded",
+      "use": "primary",
+      "since": "2026-11-05",
+      "last_verified": "2026-12-24",
+      "affects": [
+        "07",
+        "17",
+        "26b",
+        "92a",
+        "92b"
+      ],
       "client": "the 5-hour usage window (error 2056) blocks fires; window_check.sh prints stall_min and labels the run late",
-      "evidence": ["daily-briefs/2026-12-24-pre-market-refresh.md: 'PUBLISHED LATE - 20:53 ET ... Token Plan usage limit'", "us-stocks-in-play/logs.jsonl: 7 of 18 December open boards > 1 h late"]
+      "evidence": [
+        "daily-briefs/2026-12-24-pre-market-refresh.md: 'PUBLISHED LATE - 20:53 ET ... Token Plan usage limit'",
+        "us-stocks-in-play/logs.jsonl: 7 of 18 December open boards > 1 h late"
+      ]
     }
-  }
+  },
+  "version_note": "2026-12-27b: marketdata-app/flashalpha corrected from gated to ok per W52"
 }

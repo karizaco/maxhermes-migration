@@ -73,7 +73,9 @@ TASKS = {
     # publishes the session VOLUME as a floor (the 16:02 ET read is still consolidating),
     # and the settled figure only exists after the auction consolidates.
     "17b-us-stocks-in-play-settlement.md":      ("470004422656102", "10 17 * * 1-5"),
-    "19-earnings-reminder-daily.md":            ("457569978294401", "0 6 * * 1-5"),
+    # Moved 2026-12-27: 06:00 -> 03:30 ET, out of the 05:00-10:00 ET Token Plan window
+    # (docs/IMPROVEMENTS-2026-12-27-run-budget-and-cron19-0330.md).
+    "19-earnings-reminder-daily.md":            ("457569978294401", "30 3 * * 1-5"),
     "20-eod-watchlist-csv-snapshot.md":         ("457172664209610", "0 16 * * 1-5"),
     "22-weekly-market-recap-preview.md":        ("457956577145214", "47 17 * * 0"),
     "23-agentic-post-market-brief.md":          ("457952877850694", "30 22 * * 1-5"),

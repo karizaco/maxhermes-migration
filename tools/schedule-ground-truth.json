@@ -89,7 +89,7 @@
       "session_mode": "new"
     },
     "19-earnings-reminder-daily.md": {
-      "schedule": "0 6 * * 1-5",
+      "schedule": "30 3 * * 1-5",
       "timezone": "America/New_York",
       "session_mode": "new"
     },

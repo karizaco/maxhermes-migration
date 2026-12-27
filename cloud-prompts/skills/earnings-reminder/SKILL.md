@@ -3,7 +3,7 @@ name: Earnings reminder
 description: >
   Quick morning reminder of who's reporting earnings today, filtered to the
   watchlist plus any S&P 500 names. Pairs with the 08:30 ET pre-market brief.
-  Runs weekdays 06:00 ET.
+  Runs weekdays 03:30 ET.
 ---
 
 ## Scheduled-run conversation title (FIRST ACTION)
@@ -31,7 +31,11 @@ Lightweight morning reminder — just what's on the earnings calendar today, fil
 
 ## When
 
-- Cron: `0 6 * * 1-5` America/New_York (weekdays, 06:00 ET — ~2.5 h before the 08:30 ET pre-market brief)
+- Cron: `30 3 * * 1-5` America/New_York (weekdays, 03:30 ET — ~5 h before the 08:30 ET pre-market brief).
+  Moved from 06:00 ET on 2026-12-27: the 05:00-10:00 ET Token Plan window ran out on 6 of 16 weekdays
+  and this routine was its largest early consumer. 03:30 ET is still AFTER the European morning wave
+  (07:00-09:00 CET = 01:00-03:00 ET), so the "Already reported" table keeps its European prints; US
+  pre-open reporters (from ~06:00 ET) are still `pending` at this hour, exactly as they were at 06:00.
 - Manual: user asks "who reports earnings today" or "today's earnings"
 
 ## Run budget and fetch discipline (added 2026-11-13, after the 2026-11-12 fire)
@@ -255,7 +259,7 @@ an unbounded search for certainty about an absence.
    (Yahoo `DKK=X`, `JPY=X` close) and label the currency, or publish the local figure as-is. Never
    publish a converted EPS next to a US ADR EPS estimate without saying which currency it is in.
 9. **Reaction potential — rank the roster by what can MOVE, not by size.**
-   A roster where every name is equally weighted is a list, not a screen. At 06:00 ET the reader
+   A roster where every name is equally weighted is a list, not a screen. At the fire the reader
    wants to know which of today's names is capable of moving and by how much. Every published row
    therefore carries five extra columns, and the table is sorted by their composite.
 
@@ -671,7 +675,7 @@ The artifact is a SCREEN, not a list. A TL;DR, three tables, in this order, then
    scanner's issuer-level cap; the other source is the cross-check and a spread beyond 5% is
    flagged in the notes). A broken per-symbol cap is a reason to publish the issuer-level cap and
    say so — never a reason to drop the row.
-4. **`## Already reported (before 06:00 ET)`** — only when a name printed before the fire.
+4. **`## Already reported (before the fire)`** — only when a name printed before the fire.
    Columns:
 
    `Ticker | Company | Released | Actual | vs consensus | us_tradeable`
@@ -764,8 +768,8 @@ tables, a band row that is not actually below the floor, a missing `boundary_cas
 ---
 date: 2026-11-16
 cron: 19-earnings-reminder-daily
-fire_time_et: 06:00
-snapshot_et: 06:04
+fire_time_et: 03:30
+snapshot_et: 03:34
 source: EarningsWhispers earnings calendar + Yahoo Finance + Nasdaq earnings API
 primary_source: Yahoo Finance (market cap) | EarningsWhispers (EPS est, revenue est, release time)
 status: ok
@@ -814,7 +818,7 @@ coverage_floor: floor_usd=50000000000 band_low_usd=40000000000 us_population=554
 | MDLN | Medline Industries | $45.9B | no |
 | SLF | Sun Life Financial | $44.8B | no |
 
-## Already reported (before 06:00 ET)
+## Already reported (before the fire)
 
 | Ticker | Company | Released | Actual | vs consensus | us_tradeable |
 |---|---|---|---|---|---|

@@ -24,7 +24,7 @@
   "version": "2026-12-27.1",
   "default": {"anchor": "postclose", "on_early_close": "run", "late_after_min": 15, "max_stall_min": null},
   "slots": {
-    "earnings_reminder_daily":              {"nn": "19",  "slot_et": "06:00", "anchor": "premarket", "on_early_close": "run"},
+    "earnings_reminder_daily":              {"nn": "19",  "slot_et": "03:30", "anchor": "premarket", "on_early_close": "run"},
     "asia_pre_market_reactions":            {"nn": "02",  "slot_et": "06:30", "anchor": "premarket", "on_early_close": "run"},
     "earnings_reaction_scanner":            {"nn": "15",  "slot_et": "08:00", "anchor": "premarket", "on_early_close": "run"},
     "agentic_pre_market_brief":             {"nn": "26",  "slot_et": "08:30", "anchor": "premarket", "on_early_close": "run"},

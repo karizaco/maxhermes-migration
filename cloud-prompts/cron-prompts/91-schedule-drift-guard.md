@@ -218,7 +218,8 @@ python3 schedule-drift.py --tasks "$CHUNK" ; echo "exit=$?"
 
 Exit codes: `0` = no drift and no conversation findings, `1` = findings, `2` = input error.
 
-**Read the prefixes, not just the exit code.** `DRIFT` is schedule drift (repairable),
+**Read the prefixes, not just the exit code.** `DISABLED` is a routine the scheduler switched
+OFF - usually the platform's run budget (re-enable it in STEP 3b). `DRIFT` is schedule drift (repairable),
 `SESSION-MODE` is a conversation-binding violation (report only), `CONV-REUSE` is a
 reused conversation (report only, after confirming it — see STEP 2b). `SESSION-BINDING` and
 `CONV-BINDING` are the same two faults for a routine that is deliberately bound to one
@@ -395,9 +396,10 @@ mcp_invoke  tool_name=cron_update  arguments={"task_id":"<id>","schedule":"<expe
 
 Rules that matter:
 
-- **Send ONLY `task_id`, `schedule` and `timezone`.** Never send `enabled` (the transport
-  coerces it to the string `"true"` and validation fails) and never send `model` (the MCP tool
-  has no such field). A partial update preserves everything else — verified 2026-10-31 on cron
+- **Send ONLY `task_id`, `schedule` and `timezone`.** A schedule repair never sends `enabled`
+  (STEP 3b is the only step that does, to re-enable a paused routine - the old "coerced to the
+  string `true`" failure no longer reproduces: `enabled: true` succeeded on 2026-12-27) and
+  never sends `model` (the MCP tool has no such field). A partial update preserves everything else — verified 2026-10-31 on cron
   #26: repairing the schedule left `thinking.effort: high` and the prompt bytes untouched, and
   preserved `task_id`, `created_at`, `project_id` and the session binding.
 - **Always send `timezone`.** Omitting it silently resets the timezone to `Etc/GMT-7`, which
@@ -416,19 +418,65 @@ Confirm the returned `schedule` equals the expected value and `timezone` is
 `America/New_York`. If it still differs, retry ONCE. If it still differs, report the failure
 and stop — do not loop.
 
+## STEP 3b — RE-ENABLE A ROUTINE THE PLATFORM PAUSED (the run budget)
+
+The platform gives every task a RUN BUDGET. `run_count` in `cron_read` is the budget, not a
+counter: when a task's recorded runs reach it, the platform switches the task off
+(`enabled: false`, `next_run: 0`) and leaves its schedule intact. Measured 2026-12-24 to
+2026-12-27: cron #17 paused at 75 of 75 and lost its 15:50 fire and three days of boards
+before anyone noticed. Re-enabling it raised `run_count` to 125 (+50). Re-enabling,
+re-scheduling, or pausing and resuming a task that has NOT hit its budget adds nothing
+(archive-flip-monitor-daily: 50 -> 50, three ways). So a budget cannot be topped up early:
+the fix is to re-enable a paused routine PROMPTLY, and this step does that every morning.
+
+For every `DISABLED` line the detector printed (it never prints one for a routine the
+ground truth marks `"enabled": false`, a deliberate pause), call:
+
+```
+mcp_invoke  tool_name=cron_update  arguments={"task_id":"<id>","enabled":true,"schedule":"<expected>","timezone":"America/New_York"}
+```
+
+with the routine's ground-truth `schedule`. Send exactly those four fields. Then VERIFY with
+`cron_read {"view":"detail","task_id":"<id>"}`: `enabled` must be `true`, `next_run` must be in
+the future, the schedule, timezone and `session` must be unchanged, and record `run_count`
+before and after. If `enabled` is still `false`, retry ONCE, then report the failure and stop.
+
+Report each one (STEP 4): `re-enabled: <name> (run_count <before> -> <after>, next_run <ET>)`.
+A rise of +50 confirms a run-budget pause. A rise of 0 means the routine was paused by hand:
+say so on its own line (`<name> was paused by hand, not by the run budget - re-enabled; mark it
+"enabled": false in the ground truth if the pause was deliberate`).
+
+## STEP 3c — THIS GUARD'S OWN RUN BUDGET
+
+This routine re-enables every other routine, but when ITS OWN budget runs out nothing re-enables
+it. So report it every day. Page through `cron_read {"view":"runs","task_id":"<this task's id>"}`
+until there are no more runs, count them, and subtract from this task's `run_count` in the list.
+Add ONE line to every reply, clean runs included:
+
+```
+own run budget: <run_count - recorded runs> run(s) left (run_count <n>, recorded <m>)
+```
+
+When 3 or fewer are left, add: `RENEW: this guard pauses after its run on <date> - re-enable
+91-schedule-drift-guard.md the next morning (cron_update enabled: true) or nothing will check the
+fleet`. If the runs could not be counted, say `own run budget: NOT CHECKED - <reason>`.
+
 ## STEP 4 — NOTIFY THE USER (only when something happened)
 
 The reply is delivered to the user's chat. **Stay silent-ish when there is nothing to say** —
 a daily "everything is fine" message trains the user to ignore this routine, which is exactly
 how the #14 gap stayed invisible for a cycle.
 
-- **No drift and nothing else happened:** reply with exactly four lines:
+- **No drift and nothing else happened:** reply with exactly five lines:
   ```
   schedule guard: OK — <n> routines match the ground truth
   roster: <n> live / <m> expected
   drift: 0
   conversation guard: OK — <routines checked> routines, <fires> recent runs, all created a new conversation
+  own run budget: <n> run(s) left (run_count <n>, recorded <m>)
   ```
+  The `own run budget` line (STEP 3c) is part of EVERY reply, and every `re-enabled:` line
+  from STEP 3b makes the run a finding, not a clean run.
   Add ONE line per `FIXED-CONVERSATION` the detector printed: a routine deliberately bound to one
   conversation is VERIFIED, not a fault, so it is reported as a fact and never as a violation.
   `<n>` is the count the detector printed (`checked N routines against the ground truth`) — never a
@@ -501,8 +549,9 @@ note: web-GUI saves corrupt the day-of-week field of weekday routines — change
    fourteen routines are Monday-only.
 2. **Read the schedules from the persisted JSON, not the inline preview.** The inline
    `cron_read` output is truncated and the truncation drops the middle of the list.
-3. **Never send `enabled` or `model` to `cron_update`.** `enabled` is coerced to the string
-   `"true"` and fails validation; `model` does not exist on the tool.
+3. **Send `enabled` ONLY in STEP 3b, and only `true`, and never send `model`.** `enabled: true`
+   re-enables a routine the platform paused at its run budget (verified 2026-12-27); `model` does
+   not exist on the tool. Never send `enabled: false` - this routine never pauses anything.
 4. **Always send `timezone: America/New_York` together with `schedule`.** Omitting it resets
    the timezone to `Etc/GMT-7` (UTC+7).
 5. **A partial update preserves the model.** This is what makes the GUI workaround possible:
@@ -514,8 +563,8 @@ note: web-GUI saves corrupt the day-of-week field of weekday routines — change
    each routine's live schedule against the ground-truth JSON by hand with python, and say in the
    reply that you did it manually.
 8. **This routine is read-only with respect to artifacts.** It writes nothing to the outputs
-   repo and pushes nothing. It only reads the scheduler and writes the scheduler's own
-   schedule field.
+   repo and pushes nothing. It only reads the scheduler and writes two scheduler fields: the
+   schedule (STEP 3) and, for a routine the platform paused, `enabled: true` (STEP 3b).
 9. **Never repair a session binding.** `cron_update` could rewrite `session.mode`, but a
    fixed-conversation routine can be a deliberate choice. Report it; let the user decide.
 10. **Confirm every CONV-REUSE finding with a fresh `view=runs` call before reporting it.**

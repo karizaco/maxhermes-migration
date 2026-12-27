@@ -32,14 +32,35 @@ turns numeric-looking strings into numbers. Consequences, all observed:
 | `cron_read {view: runs, task_id: "<DEAD id>"}` | **`task_id: Expected string`** — the dispatcher coerces the numeric string, the lookup fails, and the error surfaces as a type complaint, not "not found" |
 | `cron_read {view: list, cursor: "20"}` | **`cursor: Expected string`** — same cause |
 | `cron_create {..., enabled: true}` | **`enabled: Expected boolean`** |
-| `cron_update {..., enabled: true}` | **`enabled: Expected boolean`** |
+| `cron_update {..., enabled: true}` | **works since at least 2026-12-27** — `{"ok": true}` on #17 and on archive-flip-monitor-daily, verified by `view=detail` (it was `enabled: Expected boolean` in October/November) |
 
 **Workarounds**
-- **Omit `enabled` on `cron_update`.** It is preserved; passing it fails.
+- **Omit `enabled` on a schedule or prompt `cron_update`.** It is preserved. Send it only to
+  re-enable a paused task (see *The run budget* below).
 - **Never pass `cursor` as a numeric string.** Paginate by filtering `agent_name` instead — it
   returns every task for that agent with IDs, in one call.
 - A type error on `task_id` usually means **the task is dead**, not that the argument is malformed.
   Re-read the roster before assuming a bug.
+
+### The run budget — why a task switches itself off (measured 2026-12-24 → 2026-12-27)
+
+`run_count` in `cron_read` is **a budget, not a counter**. When a task's recorded runs reach
+it, the platform sets `enabled: false` and `next_run: 0` and leaves the schedule, timezone and
+session untouched — no `cron_update` appears anywhere. Cron #17 paused this way on 2026-12-24
+after its 09:50 fire (75 of 75), lost its 15:50 fire and the next sessions' boards, and its own
+run's reply said it had "fired 50 times ... auto-paused".
+
+| Action | `run_count` |
+|---|---|
+| re-enable a task the platform paused at its budget (#17) | **+50** (75 → 125) |
+| schedule-only `cron_update` on a task with budget left | +0 |
+| `enabled: true` on an already-enabled task | +0 |
+| pause then resume a task with budget left | +0 |
+
+So a budget **cannot be topped up early**. The fix is to re-enable a paused task **promptly**:
+cron #91 does it every morning (its STEP 3b), and reports its OWN remaining budget (STEP 3c),
+because nothing re-enables the guard itself. Every task's remaining budget is
+`run_count − recorded runs` (`view=runs`, paged to the end).
 
 ### `cron_update` rules
 

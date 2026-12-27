@@ -1201,9 +1201,14 @@ def check_disabled(tasks, EXPECTED):
     the pre-close board, the settlement and the next open board simply stopped. A paused
     routine is the one failure this guard could not see.
 
-    Not repairable here: `enabled` cannot be sent through cron_update (the transport
-    coerces it to a string and validation fails), so this is REPORT-only. A ground-truth
-    entry with `"enabled": false` is a deliberate pause and is not a finding.
+    THE CAUSE (measured 2026-12-27): the platform gives every task a RUN BUDGET -
+    `run_count` is the budget, not a counter - and pauses the task when its recorded runs
+    reach it. Re-enabling a task the platform paused adds 50 (#17: 75 -> 125). Re-enabling,
+    re-scheduling or pausing-and-resuming a task that has NOT hit its budget adds nothing
+    (archive-flip-monitor: 50 -> 50, three ways). So a budget cannot be topped up early;
+    the fix is to re-enable a paused routine promptly, which #91's STEP 3b does. This
+    function only DETECTS; the prompt re-enables. A ground-truth entry with
+    `"enabled": false` is a deliberate pause and is never a finding.
     """
     out = []
     for t in tasks:
@@ -1714,8 +1719,9 @@ def main():
         for x in disabled:
             print(f"DISABLED  {x['cron_name']}  (task_id {x['task_id']}, next_run "
                   f"{x['next_run']}, run_count {x['run_count']}) -- the scheduler has switched "
-                  f"it OFF; it will not fire. NOT repairable by this guard: re-enable it in "
-                  f"the app, then re-run this check")
+                  f"it OFF; it will not fire. Re-enable it in STEP 3b (cron_update with "
+                  f"enabled: true, schedule and timezone) - a platform run-budget pause comes "
+                  f"back with run_count +50")
         if not roster["match"]:
             print(f"ROSTER  {roster['live']} live / {roster['expected']} expected -- the "
                   f"two must be equal or a routine is being checked by nothing")
@@ -1816,7 +1822,7 @@ def main():
         print(f"roster: {roster['live']} live / {roster['expected']} expected")
         for x in disabled:
             print(f"DISABLED {x['cron_name']}: enabled=false, next_run={x['next_run']} "
-                  f"(task_id {x['task_id']}) -- it will not fire until re-enabled in the app")
+                  f"(task_id {x['task_id']}) -- re-enable per STEP 3b")
         if not roster["match"]:
             print(f"ROSTER MISMATCH: {roster['live']} live / {roster['expected']} expected")
             for n in roster["in_live_not_expected"]:

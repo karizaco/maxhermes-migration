@@ -181,6 +181,9 @@ because the push lost a race — a MISSING with no git ADD event anywhere is a p
 a skip.
 
 **SCHEDULE CHANGES IN EFFECT (apply the OLD schedule to older audit dates):**
+- **2026-12-28** — #19 (earnings-reminder-daily) moved from `0 6 * * 1-5` to `30 3 * * 1-5`
+  (06:00 -> 03:30 ET), out of the 05:00-10:00 ET Token Plan window. Same firing days and the same
+  artifact path, so due-ness is unchanged for every audit date.
 - **2026-10-29** — #15 (earnings-reaction-scanner) and #19 (earnings-reminder-daily) changed
   from `0 8 * * 1` / `0 6 * * 1` (Mondays only) to `0 8 * * 1-5` / `0 6 * * 1-5` (Mon-Fri).
   For `$AUDIT_DATE` **before 2026-10-29** those two were due ONLY on Mondays. A Tue-Fri gap
@@ -264,7 +267,7 @@ before this run; otherwise it is `not_due` and is not a gap.
 | Routine | Schedule (ET) | Expected artifact on origin/main | Fires on |
 |---|---|---|---|
 | 01-weekly-mcp-health-check | `0 2 * * 0` | `mcp-health/{ISO-week}.md` | Sun |
-| 19-earnings-reminder-daily | `0 6 * * 1-5` | `earnings/{date}-reminders.md` | Mon-Fri |
+| 19-earnings-reminder-daily | `30 3 * * 1-5` | `earnings/{date}-reminders.md` | Mon-Fri |
 | 02-asia-pre-market-reactions | `30 6 * * 1-5` | `asia-pre-market/{date}.md` | Mon-Fri |
 | 91-schedule-drift-guard | `5 4 * * *` | (no artifact — self-check routine) | every day |
 | 90-delivery-auditor | `0 7 * * *` | (no artifact — this cron) | every day |
