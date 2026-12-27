@@ -40,6 +40,7 @@ ARTIFACTS = {
  "14-macro-calendar-week-ahead": ("macro-calendar/{date}-week-ahead.md", "macro-calendar", "-week-ahead.md"),
  "15-earnings-reaction-scanner": ("earnings/{date}-reactions.md", "earnings", "-reactions.md"),
  "15b-earnings-reaction-settlement": ("earnings/{date}-reactions-settled.md", "earnings", "-reactions-settled.md"),
+ "15c-earnings-reaction-bell": ("earnings/{date}-reactions-bell.md", "earnings", "-reactions-bell.md"),
  "16-unusual-options-flow-daily": ("options-flow/{date}.md", "options-flow", ".md"),
  "17-us-stocks-in-play": ("us-stocks-in-play/{date}.md", "us-stocks-in-play", ".md"),
  "17b-us-stocks-in-play-settlement": ("us-stocks-in-play/{date}-settled.md", "us-stocks-in-play", "-settled.md"),

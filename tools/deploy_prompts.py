@@ -62,6 +62,11 @@ TASKS = {
     # could neither deploy nor byte-verify it. A routine with no row here is a
     # routine the deploy harness cannot fix or prove.
     "15b-earnings-reaction-settlement.md":      ("462188555329817", "15 12 * * 1-5"),
+    # Added 2026-12-27: the 16:05 ET BELL slot (cron #15c) was live on the
+    # scheduler from 2026-12-24 but had NO row here, so --emit could not reach it
+    # and the harness could neither deploy nor byte-verify it. A routine with no
+    # row here is a routine the deploy harness cannot fix or prove.
+    "15c-earnings-reaction-bell.md":             ("477395683414320", "5 16 * * 1-5"),
     "16-unusual-options-flow-daily.md":         ("457305357095000", "35 16 * * 1-5"),
     "17-us-stocks-in-play.md":                  ("457954144674016", "50 9,15 * * 1-5"),
     # Added 2026-12-03: the #17b SETTLEMENT slot - the pre-close board

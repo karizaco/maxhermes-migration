@@ -287,6 +287,7 @@ before this run; otherwise it is `not_due` and is not a gap.
 | 04-reversal-bullish-3:55 | `40 15 * * 1-5` | `daily-screens/{date}/reversal-bullish-3_55.md` (also historical `…3:55.md`) | Mon-Fri |
 | 04b-reversal-bullish-settled | `25 16 * * 1-5` | `daily-screens/{date}/reversal-bullish-settled.md` | Mon-Fri |
 | 20-eod-watchlist-csv | `0 16 * * 1-5` | `us-eod/{date}.csv` | Mon-Fri |
+| 15c-earnings-reaction-bell | `5 16 * * 1-5` | `earnings/{date}-reactions-bell.md` | Mon-Fri |
 | 05-eod-international-daily | `30 16 * * 1-5` | `international-eod/{date}` | Mon-Fri |
 | 16-unusual-options-flow | `35 16 * * 1-5` | `options-flow/{date}.md` | Mon-Fri |
 | 17b-us-stocks-in-play-settlement | `10 17 * * 1-5` | `us-stocks-in-play/{date}-settled.md` | Mon-Fri |
@@ -562,6 +563,7 @@ for entry in \
   "19-earnings-reminder-daily|^earnings/[0-9]{4}-[0-9]{2}-[0-9]{2}-reminders\.md$|5" \
   "15-earnings-reaction-scanner|^earnings/[0-9]{4}-[0-9]{2}-[0-9]{2}-reactions\.md$|5" \
   "15b-earnings-reaction-settlement|^earnings/[0-9]{4}-[0-9]{2}-[0-9]{2}-reactions-settled\.md$|5" \
+  "15c-earnings-reaction-bell|^earnings/[0-9]{4}-[0-9]{2}-[0-9]{2}-reactions-bell\.md$|5" \
   "26-agentic-pre-market-brief|^daily-briefs/[0-9]{4}-[0-9]{2}-[0-9]{2}-pre-market\.md$|5" \
   "08-pre-market-gapper|^daily-screens/[0-9]{4}-[0-9]{2}-[0-9]{2}/pre-market-gapper\.md$|5" \
   "25-ntrt-gap-brief-daily|^ntrt/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md$|5" \

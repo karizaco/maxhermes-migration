@@ -1,6 +1,6 @@
 # Cloud Mavis Cron Prompts — index and operating notes
 
-**27 routines** (25 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
+**30 routines** (28 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
 all `session.mode=new`. Day-of-week lives in the **scheduler** expression, so weekend fires cost
 nothing — no agent invocation is spent discovering it is a weekend.
 
@@ -31,7 +31,7 @@ nothing — no agent invocation is spent discovering it is a weekend.
 | 26 | agentic-pre-market-brief | `30 8 * * 1-5` | Mon-Fri | 10645 | `daily-briefs/{date}-pre-market.md` |
 | 92a | preopen-catalyst-capture-0830 | `30 8 * * 1-5` | Mon-Fri | 10645 | `preopen-feed/{date}-0830.md` |
 | 08 | stock-screener-pre-market-gapper | `34 8 * * 1-5` | Mon-Fri | 10645 | `daily-screens/{date}/pre-market-gapper.md` |
-| 25 | ntrt-gap-brief-daily | `0 9 * * 1-5` | Mon-Fri | 10645 | `ntrt/{date}.md` |
+| 25 | ntrt-gap-brief-daily | `45 8 * * 1-5` | Mon-Fri | 10645 | `ntrt/{date}.md` |
 | 26b | agentic-pre-market-brief-refresh-0920 | `20 9 * * 1-5` | Mon-Fri | 10645 | `daily-briefs/{date}-pre-market-refresh.md` |
 | 07 | stock-screener-focus-rvol-09:45 | `45 9 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/focus-rvol-snapshot.md` |
 | 92b | preopen-catalyst-capture-0950 | `50 9 * * 1-5` | Mon-Fri | 10645 | `preopen-feed/{date}-0950.md` |
@@ -42,10 +42,12 @@ nothing — no agent invocation is spent discovering it is a weekend.
 | 06 | stock-screener-pattern-study-backlog | `0 15 * * 6` | Sat | 10635 | `daily-screens/{date}/weekly-ipo.md` |
 | 14 | macro-calendar-week-ahead | `0 15 * * 0` | Sun | 10636 | `macro-calendar/{date}-week-ahead.md` |
 | 04 | reversal-bullish-3:55 | `40 15 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-3_55.md` |
-| 04b | reversal-bullish-settled | `25 16 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-settled.md` |
 | 20 | eod-watchlist-csv-snapshot | `0 16 * * 1-5` | Mon-Fri | 10638 | `us-eod/{date}.csv` |
+| 15c | earnings-reaction-bell | `5 16 * * 1-5` | Mon-Fri | 13835 | `earnings/{date}-reactions-bell.md` |
+| 04b | reversal-bullish-settled | `25 16 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/reversal-bullish-settled.md` |
 | 05 | eod-international-daily | `30 16 * * 1-5` | Mon-Fri | 10638 | `international-eod/{date}/` |
 | 16 | unusual-options-flow-daily | `35 16 * * 1-5` | Mon-Fri | 13832 | `options-flow/{date}.md` |
+| 17b | us-stocks-in-play-settlement | `10 17 * * 1-5` | Mon-Fri | 13832 | `us-stocks-in-play/{date}-settled.md` |
 | 22 | weekly-market-recap-preview | `47 17 * * 0` | Sun | 10636 | `weekly/{date}-preview.md` |
 | 09 | stock-screener-daily-sweep-18:30 | `30 18 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/daily-sweep.md` |
 | 23 | agentic-post-market-brief | `30 22 * * 1-5` | Mon-Fri | 10638 | `daily-briefs/{date}-post-market.md` |

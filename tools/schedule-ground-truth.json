@@ -152,6 +152,11 @@
       "schedule": "25 16 * * 1-5",
       "timezone": "America/New_York",
       "session_mode": "new"
+    },
+    "15c-earnings-reaction-bell.md": {
+      "schedule": "5 16 * * 1-5",
+      "timezone": "America/New_York",
+      "session_mode": "new"
     }
   },
   "guarded_externals": {
@@ -314,6 +319,16 @@
         "bundle": "tools",
         "marker": "PRECLOSE_SETTLED_V1",
         "spec_path": "tools/preclose_settled.py"
+      },
+      "15c-earnings-reaction-bell.md": {
+        "spec_path": "tools/check_reaction_artifact.py",
+        "bundle": "tools",
+        "marker": "REACTION_ARTIFACT_V2"
+      },
+      "04b-reversal-bullish-settled.md": {
+        "spec_path": "cloud-prompts/skills/stock-screener-suite/SKILL.md",
+        "bundle": "cloud-prompts/skills/stock-screener-suite",
+        "marker": "reversal_bullish"
       }
     }
   }
