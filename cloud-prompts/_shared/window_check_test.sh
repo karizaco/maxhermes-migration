@@ -54,6 +54,10 @@ STUB
 chmod +x "$TMP/skip_marker_stub.sh"
 
 export WINDOW_CHECK_SKIP_MARKER="$TMP/skip_marker_stub.sh"
+# V3: the early-close list and the slot policy are fetched at run time; the tests pass
+# them explicitly and must never touch the network.
+export WINDOW_CHECK_OFFLINE=1
+export WINDOW_CHECK_STATE_FILE="$TMP/state.env"
 
 # --- fixed instants -----------------------------------------------------------
 # 2026-11-02 09:00 ET  = a Monday, a trading day.
@@ -177,25 +181,95 @@ sh "$WC" --out ntrt --name x --label y --nn 25 --bogus-flag >/dev/null 2>&1
 [ $? -eq 3 ] && ok "unknown argument is a usage error (rc=3)" || bad "unknown argument is a usage error"
 
 echo
-echo "[parity] the holiday list matches the auditor's copy"
-AUDITOR="$HERE/../cron-prompts/90-delivery-auditor.md"
-if [ -f "$AUDITOR" ]; then
-  # The auditor's list is the same ten dates in a ``` block.
-  # The auditor's list is the SECOND fenced block after the sentence that introduces it
-  # (the first fence is the opening ```). Take the block whose lines are all dates.
-  AUD=$(awk '/closures are in the/{f=1; next} f&&/^```/{c++; next} f&&c==1{print} f&&c==2{exit}' \
-        "$AUDITOR" | grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -u | tr '\n' ' ')
-  # The script's list lives in window_check.sh, not in this test - read it from there.
-  SCRIPT_LIST=$(grep '^HOLIDAYS_DEFAULT=' "$WC" | sed 's/^HOLIDAYS_DEFAULT="//; s/"$//' \
-                | tr ' ' '\n' | grep -E '^20' | sort -u | tr '\n' ' ')
-  if [ "$(printf '%s' "$AUD" | tr -s ' ')" = "$(printf '%s' "$SCRIPT_LIST" | tr -s ' ')" ]; then
-    ok "window_check.sh and the auditor list the same 10 holidays"
-  else
-    bad "window_check.sh and the auditor list the same 10 holidays" "script: $SCRIPT_LIST | auditor: $AUD"
-  fi
+echo "[parity] the inline holiday fallback matches the canonical calendar"
+# The auditor used to carry its own copy of the list; since 2026-11 it reads
+# nyse-holidays.txt at run time (cloud-prompts/_shared/auditor-procedure.md), so the
+# copy that can drift is this script's OFFLINE fallback - compare it to the canonical file.
+CANON="$HERE/nyse-holidays.txt"
+CANON_LIST=$(grep -vE '^[[:space:]]*(#|$)' "$CANON" | grep -oE '^20[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -u | tr '\n' ' ')
+SCRIPT_LIST=$(grep '^HOLIDAYS_DEFAULT=' "$WC" | sed 's/^HOLIDAYS_DEFAULT="//; s/"$//' \
+              | tr ' ' '\n' | grep -E '^20' | sort -u | tr '\n' ' ')
+if [ -n "$CANON_LIST" ] && [ "$CANON_LIST" = "$SCRIPT_LIST" ]; then
+  ok "window_check.sh's inline fallback equals nyse-holidays.txt"
 else
-  echo "  skip (auditor prompt not found next to this script)"
+  bad "window_check.sh's inline fallback equals nyse-holidays.txt" "script: $SCRIPT_LIST | canonical: $CANON_LIST"
 fi
+# The inline early-close fallback must be a subset of the canonical early-close file.
+EC_CANON=$(grep -vE '^[[:space:]]*(#|$)' "$HERE/nyse-early-closes.txt" | awk '{print $1"_"$2}')
+EC_INLINE=$(grep '^EARLY_CLOSES=' "$WC" | sed 's/^EARLY_CLOSES="//; s/"$//')
+_missing=""
+for _e in $EC_INLINE; do printf '%s\n' "$EC_CANON" | grep -qx "$_e" || _missing="$_missing $_e"; done
+if [ -n "$EC_INLINE" ] && [ -z "$_missing" ]; then
+  ok "the inline early-close fallback is in nyse-early-closes.txt"
+else
+  bad "the inline early-close fallback is in nyse-early-closes.txt" "not in the file:$_missing"
+fi
+
+echo
+echo "[V3] early closes, lateness, the state file"
+EC="$HERE/nyse-early-closes.txt"
+POL="$HERE/slot-policy.json"
+# 2026-12-24 = Christmas Eve, a 13:00 ET early close (Thursday).
+MS_XE_0950=$(TZ=America/New_York date -d "2026-12-24 09:50:00" +%s)000
+MS_XE_1400=$(TZ=America/New_York date -d "2026-12-24 14:00:00" +%s)000
+MS_XE_1540=$(TZ=America/New_York date -d "2026-12-24 15:40:00" +%s)000
+MS_XE_1550=$(TZ=America/New_York date -d "2026-12-24 15:50:00" +%s)000
+MS_D23_0950=$(TZ=America/New_York date -d "2026-12-23 09:50:00" +%s)000
+MS_D23_0952=$(TZ=America/New_York date -d "2026-12-23 09:52:00" +%s)000
+MS_D23_1036=$(TZ=America/New_York date -d "2026-12-23 10:36:00" +%s)000
+
+run "a normal day prints the 16:00 close" 0 "session-close: 16:00 ET" \
+  --scheduled-at-ms "$MS_D23_0950" --now-at-ms "$MS_D23_0952" --early-closes-file "$EC" --policy-file "$POL" \
+  --out us-stocks-in-play --name us_stocks_in_play_open --label "Cron #17" --nn 17
+
+run "a pre-close slot after an early close is skipped (policy)" 1 "out-of-window: early close" \
+  --scheduled-at-ms "$MS_XE_1540" --now-at-ms "$MS_XE_1540" --early-closes-file "$EC" --policy-file "$POL" \
+  --out daily-screens --name reversal_bullish_3_55 --label "Cron #04" --nn 04
+if [ -f "$TMP/marker.out" ] && cut -d'|' -f2 "$TMP/marker.out" | grep -q "ended at 13:00 ET, before this 15:40 ET slot"; then
+  ok "the early-close marker names the 13:00 close and the 15:40 slot"
+else
+  bad "the early-close marker names the 13:00 close and the 15:40 slot" "$(cat "$TMP/marker.out" 2>/dev/null)"
+fi
+# The gate is the POLICY, not the clock: the same fire with --on-early-close run publishes.
+# Without this, a gate that skipped every 15:40 fire would pass the test above.
+run "the same fire with --on-early-close run publishes" 0 "session-close: 13:00 ET (EARLY CLOSE" \
+  --scheduled-at-ms "$MS_XE_1540" --now-at-ms "$MS_XE_1540" --early-closes-file "$EC" --policy-file "$POL" \
+  --on-early-close run --out daily-screens --name reversal_bullish_3_55 --label "Cron #04" --nn 04
+run "#17's pre-close slot is skipped on an early close" 1 "ended at 13:00 ET" \
+  --scheduled-at-ms "$MS_XE_1550" --now-at-ms "$MS_XE_1550" --early-closes-file "$EC" --policy-file "$POL" \
+  --out us-stocks-in-play --name us_stocks_in_play_preclose --label "Cron #17" --nn 17
+run "#17's open slot still runs on an early close" 0 "session-close: 13:00 ET (EARLY CLOSE on 2026-12-24)" \
+  --scheduled-at-ms "$MS_XE_0950" --now-at-ms "$MS_XE_0950" --early-closes-file "$EC" --policy-file "$POL" \
+  --out us-stocks-in-play --name us_stocks_in_play_open --label "Cron #17" --nn 17
+run "an intraday slot after an early close runs as a settled read" 0 "session-mode: settled-close" \
+  --scheduled-at-ms "$MS_XE_1400" --now-at-ms "$MS_XE_1400" --early-closes-file "$EC" --policy-file "$POL" \
+  --out daily-screens --name stock_screener_breadth_snapshot --label "Cron #10" --nn 10
+run "the inline fallback knows 2026-12-24 with no file" 1 "early close" \
+  --scheduled-at-ms "$MS_XE_1540" --now-at-ms "$MS_XE_1540" --on-early-close skip \
+  --out daily-screens --name reversal_bullish_3_55 --label "Cron #04" --nn 04
+run "a bad --on-early-close is a usage error" 3 "-" \
+  --scheduled-at-ms "$MS_XE_1540" --on-early-close sometimes --out daily-screens --name x --nn 04
+
+run "a fire 46 min late is labelled late" 0 "lag_min: 46" \
+  --scheduled-at-ms "$MS_D23_0950" --now-at-ms "$MS_D23_1036" --early-closes-file "$EC" --policy-file "$POL" \
+  --out us-stocks-in-play --name us_stocks_in_play_open --label "Cron #17" --nn 17
+if grep -qx "WC_RUN_STATUS=late" "$TMP/state.env" 2>/dev/null && grep -qx "WC_STALL_MIN=46" "$TMP/state.env"; then
+  ok "the state file records run_status=late and stall 46"
+else
+  bad "the state file records run_status=late and stall 46" "$(tr '\n' '/' < "$TMP/state.env" 2>/dev/null)"
+fi
+run "a fire 2 min late is on time" 0 "run-status: on_time" \
+  --scheduled-at-ms "$MS_D23_0950" --now-at-ms "$MS_D23_0952" --early-closes-file "$EC" --policy-file "$POL" \
+  --out us-stocks-in-play --name us_stocks_in_play_open --label "Cron #17" --nn 17
+run "--max-stall-min declines a fire past the limit" 1 "out-of-window: late fire - started 46 min" \
+  --scheduled-at-ms "$MS_D23_0950" --now-at-ms "$MS_D23_1036" --max-stall-min 30 \
+  --out us-stocks-in-play --name us_stocks_in_play_open --label "Cron #17" --nn 17
+
+# --holidays-file used to be applied BEFORE the argument loop, so the flag was ignored.
+printf '# test calendar\n2026-11-02\n' > "$TMP/hol.txt"
+run "--holidays-file passed on the command line is honoured" 1 "US market holiday (2026-11-02)" \
+  --scheduled-at-ms "$MS_FIRE_MON" --now-at-ms "$MS_FIRE_MON" --holidays-file "$TMP/hol.txt" \
+  --out ntrt --name ntrt_gap_brief_daily --label "Cron #25" --nn 25
 
 echo
 printf '%s\n' "----------------------------------------"

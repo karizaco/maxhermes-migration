@@ -1,5 +1,5 @@
 #!/bin/sh
-# PUSH_ARTIFACT_VERSION: 2026-11-08.1
+# PUSH_ARTIFACT_VERSION: 2026-12-27.1
 # POSIX sh (dash-compatible) - runs identically under `sh` or `bash`.
 # push_artifact.sh — the ONE push implementation for the cron fleet.
 #
@@ -496,6 +496,143 @@ git config --global user.email  "maxhermes-cloud@local" 2>/dev/null || true
 git config --global user.name   "MaxHermes Cloud Cron"      2>/dev/null || true
 
 REPO_DIR="${REPO_DIR:-/workspace}"
+
+# --- RUN RECORD (2026-12-27) ----------------------------------------------------------
+# WHY: the repo could tell WHAT was published but not WHEN or HOW. A late reconstruction
+# (cron #17's 12-22 open board landed 46.6 h after its 09:50 slot) and an on-time board
+# looked identical on main, and a slot that never fired was only visible by diffing the
+# roster against the tree. Every delivery now also commits ONE small JSON record:
+#
+#   runs/<YYYY-MM>/<artifact-date>__<NN>__<topdir>[-<stem>].json
+#
+# in the SAME commit as the artifact (no extra push, no extra race). It joins what
+# window_check.sh knew at the start of the run (its state file: the scheduled instant,
+# the stall, the early close) with what this script knows at the end (the push time, the
+# artifact's own scan line and front matter). The outputs repo's builders read these
+# records for the run ledger, the reliability heatmap and the Today page.
+#
+# Monthly directories, not dated ones: a dated directory owes a `_manifest.json`
+# (artifact-contract Rule 3) and these records need none. The basename never carries a
+# colon (Rule 1). Best-effort throughout: a record that cannot be written is reported on
+# one line and NEVER fails the push.
+_rr_val() { # $1 = key, $2 = file: the value of `key: value` in YAML front matter
+  awk -v k="$1" 'NR==1 && $0!="---" {exit} NR>1 && $0=="---" {exit}
+       NR>1 { i=index($0, ":"); if (i>0 && substr($0,1,i-1)==k) {
+                v=substr($0,i+1); gsub(/^[ \t"]+|[ \t"]+$/, "", v); print v; exit } }' "$2" 2>/dev/null
+}
+_rr_clean() { printf '%s' "$1" | tr -d '"\\\r' | tr '\n\t' '  ' | cut -c1-"${2:-200}"; }
+write_run_record() {
+  # $1 = the worktree root. Echoes one `run-record:` line. Always returns 0.
+  [ "${PUSH_RUN_RECORD:-1}" = "0" ] && { echo "run-record: disabled (PUSH_RUN_RECORD=0)"; return 0; }
+  [ "$BRANCH" = "main" ] || return 0
+  case "$OUT" in refs/*|_audit*) return 0 ;; esac
+  _wt="$1"
+  WC_NAME=""; WC_NN=""; WC_FIRE_DATE=""; WC_FIRE_HM=""; WC_SCHED_MS=""; WC_STALL_MIN=""
+  WC_RUN_STATUS=""; WC_SESSION_CLOSE=""; WC_EARLY_CLOSE=""; WC_REPLAY=""
+  _st="${WINDOW_CHECK_STATE_FILE:-$REPO_DIR/.window_check.env}"
+  if [ -f "$_st" ]; then
+    # Known keys only - never `eval` a file another process wrote.
+    while IFS='=' read -r _k _v; do
+      _v=$(_rr_clean "$_v" 40)
+      case "$_k" in
+        WC_NAME) WC_NAME=$_v ;; WC_NN) WC_NN=$_v ;; WC_FIRE_DATE) WC_FIRE_DATE=$_v ;;
+        WC_FIRE_HM) WC_FIRE_HM=$_v ;; WC_SCHED_MS) WC_SCHED_MS=$_v ;;
+        WC_STALL_MIN) WC_STALL_MIN=$_v ;; WC_RUN_STATUS) WC_RUN_STATUS=$_v ;;
+        WC_SESSION_CLOSE) WC_SESSION_CLOSE=$_v ;; WC_EARLY_CLOSE) WC_EARLY_CLOSE=$_v ;;
+        WC_REPLAY) WC_REPLAY=$_v ;;
+      esac
+    done < "$_st"
+  fi
+  # The window check that ran must belong to THIS routine; a stale state file from an
+  # earlier routine in the same sandbox is ignored rather than misattributed.
+  if [ -n "$WC_NN" ] && [ -n "$NN" ] && [ "$WC_NN" != "$NN" ]; then
+    WC_NAME=""; WC_FIRE_DATE=""; WC_FIRE_HM=""; WC_SCHED_MS=""; WC_STALL_MIN=""
+    WC_RUN_STATUS=""; WC_SESSION_CLOSE=""; WC_EARLY_CLOSE=""; WC_REPLAY=""
+  fi
+  _art="$_wt/$ADD"
+  [ -f "$_art" ] || { echo "run-record: skipped (the primary artifact is not in the worktree)"; return 0; }
+  _top=$(printf '%s' "$ADD" | cut -d/ -f1)
+  _stem=$(basename "$ADD"); _stem="${_stem%.*}"
+  _stem=$(printf '%s' "$_stem" | sed "s/$ART_DATE//; s/^[-_.]*//; s/[-_.]*\$//" | tr -c 'A-Za-z0-9_-' '_')
+  _slug="$_top"; [ -n "$_stem" ] && _slug="$_top-$_stem"
+  _month=$(printf '%s' "$ART_DATE" | cut -c1-7)
+  _rel="runs/$_month/${ART_DATE}__${NN:-xx}__${_slug}.json"
+  mkdir -p "$_wt/runs/$_month" 2>/dev/null || { echo "run-record: skipped (cannot create runs/$_month)"; return 0; }
+
+  # The artifact's own account of itself: the scan line (PROMPT-BLOCKS DELIVERY item 0)
+  # and the front-matter fields the fleet publishes.
+  _scan=$(grep -m1 -E '^\*\*(OK|DEGRADED [0-9]+|SKIPPED|FAILED|LATE[^*]*) ' "$_art" 2>/dev/null)
+  _state=$(printf '%s' "$_scan" | sed -n 's/^\*\*\(OK\|DEGRADED\|SKIPPED\|FAILED\|LATE\).*/\1/p' | tr 'A-Z' 'a-z')
+  _scan_n=$(printf '%s' "$_scan" | sed -n 's/^\*\*DEGRADED \([0-9][0-9]*\).*/\1/p')
+  _fm_status=$(_rr_clean "$(_rr_val status "$_art")" 40)
+  _fm_deg=$(_rr_clean "$(_rr_val degraded_sources "$_art")" 8)
+  _fm_run=$(_rr_clean "$(_rr_val run_status "$_art")" 20)
+  _fm_lag=$(_rr_clean "$(_rr_val lag_min "$_art")" 8)
+  case "$_fm_deg" in ''|*[!0-9]*) _fm_deg="" ;; esac
+  case "$_fm_lag" in ''|*[!0-9]*) _fm_lag="" ;; esac
+  # Contradictions are recorded, not resolved: the scan line and the front matter are two
+  # claims by the same run, and a reader needs to see when they disagree.
+  _consistent=true
+  if [ -n "$_scan_n" ] && [ -n "$_fm_deg" ] && [ "$_scan_n" != "$_fm_deg" ]; then _consistent=false; fi
+  if [ "$_state" = "degraded" ] && [ "$_fm_status" = "ok" ]; then _consistent=false; fi
+  if [ "$_state" = "ok" ] && [ -n "$_fm_deg" ] && [ "$_fm_deg" != "0" ]; then _consistent=false; fi
+
+  _now_s=$(date +%s)
+  _pushed=$(TZ=America/New_York date -d "@$_now_s" +"%Y-%m-%dT%H:%M:%S%z" 2>/dev/null)
+  _sched_et=""; _lag=""
+  case "$WC_SCHED_MS" in
+    ''|*[!0-9]*) : ;;
+    *) _sched_et=$(TZ=America/New_York date -d "@$((WC_SCHED_MS / 1000))" +"%Y-%m-%dT%H:%M:%S%z" 2>/dev/null)
+       _lag=$(( (_now_s - WC_SCHED_MS / 1000 + 30) / 60 )) ;;
+  esac
+  _run="$WC_RUN_STATUS"; [ -n "$_run" ] || _run="${_fm_run:-unknown}"
+  # Keep the FIRST delivery time across re-pushes of the same slot: a re-run three hours
+  # later must not erase the fact that the first copy landed on time.
+  _first="$_pushed"; _pushes=1
+  if [ -f "$_wt/$_rel" ]; then
+    _prev=$(sed -n 's/.*"first_pushed_at_et": *"\([^"]*\)".*/\1/p' "$_wt/$_rel" | head -1)
+    _pn=$(sed -n 's/.*"pushes": *\([0-9][0-9]*\).*/\1/p' "$_wt/$_rel" | head -1)
+    [ -n "$_prev" ] && _first="$_prev"
+    [ -n "$_pn" ] && _pushes=$((_pn + 1))
+  fi
+  _q() { [ -n "$1" ] && printf '"%s"' "$(_rr_clean "$1")" || printf 'null'; }
+  _n() { case "$1" in ''|*[!0-9]*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
+  {
+    printf '{\n'
+    printf '  "schema": "run-record/1",\n'
+    printf '  "nn": %s,\n' "$(_q "$NN")"
+    printf '  "routine": %s,\n' "$(_q "${NM:-$OUT}")"
+    printf '  "slot": %s,\n' "$(_q "$WC_NAME")"
+    printf '  "artifact": %s,\n' "$(_q "$ADD")"
+    printf '  "artifact_date": %s,\n' "$(_q "$ART_DATE")"
+    printf '  "fire_date": %s,\n' "$(_q "$WC_FIRE_DATE")"
+    printf '  "scheduled_at_et": %s,\n' "$(_q "$_sched_et")"
+    printf '  "first_pushed_at_et": %s,\n' "$(_q "$_first")"
+    printf '  "pushed_at_et": %s,\n' "$(_q "$_pushed")"
+    printf '  "pushes": %s,\n' "$_pushes"
+    printf '  "stall_min": %s,\n' "$(_n "$WC_STALL_MIN")"
+    printf '  "delivery_lag_min": %s,\n' "$(_n "$_lag")"
+    printf '  "run_status": %s,\n' "$(_q "$_run")"
+    printf '  "replay": %s,\n' "$(_q "$WC_REPLAY")"
+    printf '  "session_close_et": %s,\n' "$(_q "$WC_SESSION_CLOSE")"
+    printf '  "early_close": %s,\n' "$( [ "$WC_EARLY_CLOSE" = "yes" ] && echo true || { [ -n "$WC_EARLY_CLOSE" ] && echo false || echo null; } )"
+    printf '  "scan_state": %s,\n' "$(_q "$_state")"
+    printf '  "scan_degraded": %s,\n' "$(_n "$_scan_n")"
+    printf '  "front_matter_status": %s,\n' "$(_q "$_fm_status")"
+    printf '  "front_matter_degraded_sources": %s,\n' "$(_n "$_fm_deg")"
+    printf '  "front_matter_lag_min": %s,\n' "$(_n "$_fm_lag")"
+    printf '  "status_consistent": %s,\n' "$_consistent"
+    printf '  "scan_line": %s,\n' "$(_q "$(printf '%s' "$_scan" | sed 's/\*\*//g')")"
+    printf '  "window_check": %s\n' "$( [ -f "$_st" ] && [ -n "$WC_FIRE_DATE" ] && echo '"v3"' || echo null )"
+    printf '}\n'
+  } > "$_wt/$_rel" 2>/dev/null || { echo "run-record: skipped (could not write $_rel)"; return 0; }
+  if git -C "$_wt" add -- "$_rel" 2>/dev/null; then
+    echo "run-record: $_rel (run_status=$_run, lag=${_lag:-?} min, scan=${_state:-none}, consistent=$_consistent)"
+  else
+    echo "run-record: written but not staged ($_rel)"
+  fi
+  return 0
+}
 SRC_DIR="${SRC_DIR_ARG:-${SRC_DIR:-/workspace/${SLOT:-$OUT}}}"
 cd "$REPO_DIR" || { echo "push: FAILED (no repo dir at $REPO_DIR)"; exit 1; }
 
@@ -572,6 +709,9 @@ for attempt in 1 2 3; do
     echo "push: ABORTED (staged deletions detected - refusing to push)"
     cd "$REPO_DIR"; rm -rf "$WT"; exit 3
   fi
+
+  # The run record rides in the SAME commit as the artifact (see RUN RECORD above).
+  write_run_record "$WT"
 
   git commit -q -m "$MSG" 2>/dev/null || true
 

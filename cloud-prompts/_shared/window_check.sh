@@ -49,6 +49,26 @@
 #                      canonical file is cloud-prompts/_shared/nyse-holidays.txt.
 #   --now-at-ms        testing only: pretend "now" is this epoch ms.
 #
+# WINDOW_CHECK_V3 (2026-12-27) - early closes, lateness, and a state file. Additive: every
+# V2 call works unchanged, and every flag below is optional.
+#
+#   --early-closes-file  a file of `YYYY-MM-DD HHMM` early-close sessions. The canonical
+#                        file is cloud-prompts/_shared/nyse-early-closes.txt, fetched at run
+#                        time when the flag is absent.
+#   --policy-file        the per-slot policy (cloud-prompts/_shared/slot-policy.json),
+#                        keyed by --name. Fetched at run time when the flag is absent.
+#   --on-early-close     skip | as_close | run. Overrides the policy for this slot.
+#   --late-after-min N   label the run `late` when stall_min exceeds N (default 15).
+#   --max-stall-min N    SKIP the fire when stall_min exceeds N (default: never).
+#   --state-file PATH    where the run's state is written for push_artifact.sh's run record
+#                        (default /workspace/.window_check.env).
+#
+#   On an EARLY CLOSE the script prints `session-close: 13:00 ET (EARLY CLOSE ...)` and a
+#   `note:` line the agent must follow; a slot whose policy is `skip` and whose fire is at or
+#   after the close is declined with a marker that NAMES the early close (2026-12-24: five
+#   routines described a 16:00 bell on a 13:00 session). A late fire prints
+#   `run-status: late` and `lag_min:` and a `note:` telling the agent to label the artifact.
+#
 # EXIT CODES
 #   0 = in window: publish the artifact
 #   1 = out of window: do not publish; the skip marker was written and pushed
@@ -60,6 +80,8 @@
 set -u
 
 OUT=""; NAME=""; LABEL=""; NN=""; SCHED_MS=""; MKT_HRS=""; NOW_MS=""; HOLIDAY_FILE=""
+EARLY_FILE=""; POLICY_FILE=""; ON_EARLY=""; LATE_AFTER=""; MAX_STALL=""
+STATE_FILE="${WINDOW_CHECK_STATE_FILE:-${REPO_DIR:-/workspace}/.window_check.env}"
 HOLIDAYS_DEFAULT="2025-01-01 2025-01-20 2025-02-17 2025-05-26 2025-06-19 2025-07-04 2025-09-01 2025-11-27 2025-12-25 2026-01-01 2026-01-19 2026-02-16 2026-05-25 2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 2027-01-01 2027-01-18 2027-02-15 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24 2028-01-17 2028-02-21 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25"
 # The NYSE closures for 2025-2028 (2025 is historical; it is here so the three
 # copies of this list match exactly and the parity lint stays meaningful). Half-days (07:00 / 13:00 ET) are TRADING days and must
@@ -91,13 +113,6 @@ if [ -z "${HOLIDAYS:-}" ] && [ -z "${HOLIDAY_FILE:-}" ]; then
     HOLIDAY_FILE="$_cal"
   fi
 fi
-# --holidays-file reads the canonical calendar (cloud-prompts/_shared/nyse-holidays.txt): one
-# file to extend each year, instead of a date list hand-typed into several places. Comment
-# lines and blanks are ignored. An explicit --holidays still wins.
-if [ -n "$HOLIDAY_FILE" ] && [ -f "$HOLIDAY_FILE" ]; then
-  HOLIDAYS=$(grep -vE '^[[:space:]]*(#|$)' "$HOLIDAY_FILE" | tr '\n' ' ')
-fi
-
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)            OUT="${2:-}";   shift 2 ;;
@@ -109,7 +124,13 @@ while [ $# -gt 0 ]; do
     --holidays)       HOLIDAYS="${2:-}"; shift 2 ;;
     --holidays-file)  HOLIDAY_FILE="${2:-}"; shift 2 ;;
     --now-at-ms)      NOW_MS="${2:-}"; shift 2 ;;
-    --help|-h)        sed -n '2,60p' "$0"; exit 0 ;;
+    --early-closes-file) EARLY_FILE="${2:-}"; shift 2 ;;
+    --policy-file)    POLICY_FILE="${2:-}"; shift 2 ;;
+    --on-early-close) ON_EARLY="${2:-}"; shift 2 ;;
+    --late-after-min) LATE_AFTER="${2:-}"; shift 2 ;;
+    --max-stall-min)  MAX_STALL="${2:-}"; shift 2 ;;
+    --state-file)     STATE_FILE="${2:-}"; shift 2 ;;
+    --help|-h)        sed -n '2,82p' "$0"; exit 0 ;;
     *) echo "window_check.sh: unknown argument '$1'" >&2; exit 3 ;;
   esac
 done
@@ -117,6 +138,84 @@ done
 if [ -z "$OUT" ]; then
   echo "window_check.sh: --out is required" >&2; exit 3
 fi
+
+# --holidays-file reads the canonical calendar (cloud-prompts/_shared/nyse-holidays.txt): one
+# file to extend each year, instead of a date list hand-typed into several places. Comment
+# lines and blanks are ignored. An explicit --holidays still wins.
+# (Before 2026-12-27 this block ran BEFORE the argument loop, so a --holidays-file passed on
+# the command line was silently ignored and the inline default was always used.)
+if [ -n "$HOLIDAY_FILE" ] && [ -f "$HOLIDAY_FILE" ]; then
+  HOLIDAYS=$(grep -vE '^[[:space:]]*(#|$)' "$HOLIDAY_FILE" | tr '\n' ' ')
+fi
+
+# --- V3: run-time fetch of the early-close list and the slot policy -------------------
+# Same pattern as the scripts themselves: fetched at run time so a fix lands on the next
+# fire with no prompt redeploy. WINDOW_CHECK_OFFLINE=1 (the tests) skips the network.
+_wc_fetch() {
+  # $1 = file name under cloud-prompts/_shared, $2 = destination. Prints nothing.
+  [ "${WINDOW_CHECK_OFFLINE:-}" = "1" ] && return 1
+  [ -s "$2" ] && return 0
+  for _u in \
+    "https://api.github.com/repos/karizaco/maxhermes-migration/contents/cloud-prompts/_shared/$1?ref=main" \
+    "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/cloud-prompts/_shared/$1" ; do
+    curl -sL --max-time 20 -H "Accept: application/vnd.github.raw" \
+      -H "Authorization: Bearer ${GITHUB_TOKEN:-}" -o "$2.tmp" "$_u" 2>/dev/null
+    if [ -s "$2.tmp" ] && ! head -c 200 "$2.tmp" | grep -q '"message"'; then
+      mv -f "$2.tmp" "$2"; return 0
+    fi
+    rm -f "$2.tmp"
+  done
+  return 1
+}
+_WC_DIR="${REPO_DIR:-/workspace}"
+if [ -z "$EARLY_FILE" ]; then
+  _wc_fetch nyse-early-closes.txt "$_WC_DIR/nyse-early-closes.txt" && EARLY_FILE="$_WC_DIR/nyse-early-closes.txt"
+fi
+if [ -z "$POLICY_FILE" ]; then
+  _wc_fetch slot-policy.json "$_WC_DIR/slot-policy.json" && POLICY_FILE="$_WC_DIR/slot-policy.json"
+fi
+# The inline fallback for an offline run: the two early closes of the current year and the
+# next. Keep in step with nyse-early-closes.txt.
+EARLY_CLOSES="2026-11-27_1300 2026-12-24_1300 2027-11-26_1300"
+if [ -n "$EARLY_FILE" ] && [ -f "$EARLY_FILE" ]; then
+  EARLY_CLOSES=$(grep -vE '^[[:space:]]*(#|$)' "$EARLY_FILE" | awk '{print $1"_"$2}' | tr '\n' ' ')
+fi
+
+# The slot's policy, by --name. A python3 one-liner rather than sed over JSON: the policy is
+# nested, and a regex that half-parses it is how a gate silently stops firing.
+POL_ON_EARLY="run"; POL_LATE=15; POL_MAX=""; POL_SRC="default (slot-policy.json unavailable)"
+_PY=""
+# Probe that the interpreter RUNS, not merely that the name resolves: a Windows
+# `python3` can be an app-store stub that exits without running anything.
+for _c in python3 python; do
+  "$_c" -c 'import json' >/dev/null 2>&1 && { _PY="$_c"; break; }
+done
+if [ -n "$POLICY_FILE" ] && [ -f "$POLICY_FILE" ] && [ -n "$_PY" ]; then
+  _pol=$("$_PY" - "$POLICY_FILE" "$NAME" <<'PY' 2>/dev/null
+import json, sys
+p = json.load(open(sys.argv[1], encoding="utf-8"))
+e = dict(p.get("default") or {})
+e.update((p.get("slots") or {}).get(sys.argv[2]) or {})
+ms = e.get("max_stall_min")
+print(e.get("on_early_close") or "run", int(e.get("late_after_min") or 15),
+      "" if ms in (None, "") else int(ms))
+PY
+)
+  if [ -n "$_pol" ]; then
+    POL_ON_EARLY=$(printf '%s' "$_pol" | awk '{print $1}')
+    POL_LATE=$(printf '%s' "$_pol" | awk '{print $2}')
+    POL_MAX=$(printf '%s' "$_pol" | awk '{print $3}')
+    POL_SRC="slot-policy.json"
+  fi
+fi
+# An explicit flag beats the policy file.
+[ -n "$ON_EARLY" ]   || ON_EARLY="$POL_ON_EARLY"
+[ -n "$LATE_AFTER" ] || LATE_AFTER="$POL_LATE"
+[ -n "$MAX_STALL" ]  || MAX_STALL="$POL_MAX"
+case "$ON_EARLY" in
+  skip|as_close|run) : ;;
+  *) echo "window_check.sh: --on-early-close must be skip, as_close or run (got '$ON_EARLY')" >&2; exit 3 ;;
+esac
 
 # --- the clock ---------------------------------------------------------------
 # Every timestamp is derived with TZ=America/New_York so the artifact, the gate and
@@ -224,19 +323,97 @@ if [ -n "$MKT_HRS" ]; then
   fi
 fi
 
-echo "window-check: OK ($FIRE_DATE)"
-echo "fire-date: $FIRE_DATE"
-echo "replay: $REPLAY"
 # The STALL: how long the platform took to hand the turn to the agent after the
 # fire was dispatched. The run record says "ok" in ~1 s either way, because it
 # measures the DISPATCH, not the work - so this is the only in-band signal that a
 # fire was BLOCKED (e.g. the Token Plan 5-hour window, error 2056). A routine
 # that sees stall_min > 5 must say so and count it in errors:.
+# (V3: computed BEFORE the gates below, because gate 4 reads it.)
 STALL_MIN=0
 if [ -n "$SCHED_MS" ]; then
   _sd=$(( (NOW_MS_EFF - SCHED_MS + 30000) / 60000 ))
   [ "$_sd" -lt 0 ] && _sd=0
   STALL_MIN=$_sd
 fi
+
+# A declined fire: the marker, the reply lines, exit 1. One implementation for gates 3-4.
+decline() {
+  echo "out-of-window: $1"
+  if write_marker "$1"; then
+    echo "push: marker pushed (refs/skipped-markers/${FIRE_DATE}_SKIPPED_${NAME}.md)"
+  else
+    echo "push: marker push FAILED (the marker is still in the sandbox)"
+  fi
+  echo "no artifact; no push"
+  exit 1
+}
+
+_num() { _n=$(printf '%s' "$1" | sed 's/^0*//'); [ -n "$_n" ] || _n=0; printf '%s' "$_n"; }
+_hhmm() { printf '%s:%s' "$(printf '%s' "$1" | cut -c1-2)" "$(printf '%s' "$1" | cut -c3-4)"; }
+
+# --- gate 3: the EARLY CLOSE (V3) -------------------------------------------------
+# The session is open but ends at 13:00 ET. Judged against the FIRE's clock, like every
+# gate here: a 15:40 fire replayed the next morning is still a 15:40 fire.
+SESSION_CLOSE=1600; EARLY="no"
+for _e in $EARLY_CLOSES; do
+  if [ "${_e%%_*}" = "$FIRE_DATE" ]; then
+    SESSION_CLOSE="${_e##*_}"; EARLY="yes"; break
+  fi
+done
+AFTER_CLOSE="no"
+if [ "$EARLY" = "yes" ] && [ "$(_num "$FIRE_HM")" -ge "$(_num "$SESSION_CLOSE")" ]; then
+  AFTER_CLOSE="yes"
+fi
+if [ "$AFTER_CLOSE" = "yes" ] && [ "$ON_EARLY" = "skip" ]; then
+  decline "early close - the $FIRE_DATE session ended at $(_hhmm "$SESSION_CLOSE") ET, before this $(_hhmm "$FIRE_HM") ET slot; there is no live session to read (slot-policy: skip)"
+fi
+
+# --- gate 4: the stall limit (V3, opt-in per slot) ---------------------------------
+if [ -n "$MAX_STALL" ] && [ "$STALL_MIN" -gt "$MAX_STALL" ]; then
+  decline "late fire - started $STALL_MIN min after its scheduled instant, past this slot's $MAX_STALL-min limit (slot-policy: max_stall_min)"
+fi
+
+echo "window-check: OK ($FIRE_DATE)"
+echo "fire-date: $FIRE_DATE"
+echo "replay: $REPLAY"
 echo "stall_min: $STALL_MIN"
+echo "slot-policy: on_early_close=$ON_EARLY late_after_min=$LATE_AFTER max_stall_min=${MAX_STALL:-none} ($POL_SRC)"
+
+# --- V3: what the agent must carry into the artifact -------------------------------
+if [ "$EARLY" = "yes" ]; then
+  echo "session-close: $(_hhmm "$SESSION_CLOSE") ET (EARLY CLOSE on $FIRE_DATE)"
+  echo "note: the regular session ends at $(_hhmm "$SESSION_CLOSE") ET today, not 16:00. Every reference in this run to \"the close\", \"the 16:00 bell\", \"the settled close\" or a pre-close read means the $(_hhmm "$SESSION_CLOSE") ET close. Write \`session_close_et: \"$(_hhmm "$SESSION_CLOSE")\"\` and \`early_close: true\` into the artifact's front matter."
+  if [ "$AFTER_CLOSE" = "yes" ] && [ "$ON_EARLY" = "as_close" ]; then
+    echo "session-mode: settled-close"
+    echo "note: this slot fires after the early close. The session is OVER: read the $(_hhmm "$SESSION_CLOSE") ET close as the session's final print and never describe this read as intraday."
+  fi
+else
+  echo "session-close: 16:00 ET"
+fi
+RUN_STATUS="on_time"
+if [ "$STALL_MIN" -gt "$LATE_AFTER" ]; then
+  RUN_STATUS="late"
+  echo "run-status: late"
+  echo "lag_min: $STALL_MIN"
+  echo "note: this fire started $STALL_MIN min after its scheduled instant. Write \`run_status: late\` and \`lag_min: $STALL_MIN\` into the artifact's front matter, and name the lag in the scan line's caveat (e.g. \"published $STALL_MIN min late\"). A board built now is a reconstruction of the slot, not a live read - say so."
+else
+  echo "run-status: on_time"
+fi
+
+# --- V3: the state file push_artifact.sh turns into the run record ---------------------
+# Plain KEY=value lines (no quotes needed: every value is a token). Best-effort: a sandbox
+# that cannot write it still publishes, it only loses the run record.
+{
+  echo "WC_VERSION=3"
+  echo "WC_NAME=$NAME"
+  echo "WC_NN=$NN"
+  echo "WC_FIRE_DATE=$FIRE_DATE"
+  echo "WC_FIRE_HM=$FIRE_HM"
+  echo "WC_SCHED_MS=${SCHED_MS:-}"
+  echo "WC_STALL_MIN=$STALL_MIN"
+  echo "WC_RUN_STATUS=$RUN_STATUS"
+  echo "WC_SESSION_CLOSE=$SESSION_CLOSE"
+  echo "WC_EARLY_CLOSE=$EARLY"
+  echo "WC_REPLAY=$(printf '%s' "$REPLAY" | cut -c1-3)"
+} > "$STATE_FILE" 2>/dev/null || true
 exit 0

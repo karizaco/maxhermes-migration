@@ -1,0 +1,51 @@
+# nyse-early-closes.txt — NYSE / Nasdaq EARLY-CLOSE sessions (1:00 p.m. ET close).
+#
+# The companion of nyse-holidays.txt. That file lists the days the market is SHUT;
+# this one lists the days it is OPEN but closes at 13:00 ET instead of 16:00 ET.
+# An early close is a TRADING day - a routine still reports on it - but every slot
+# that is anchored to "the close" means 13:00 that day, not 16:00.
+#
+# Why this is a separate file and not a section of nyse-holidays.txt
+# -------------------------------------------------------------------
+#   Every non-comment line of nyse-holidays.txt is read as a CLOSURE by
+#   window_check.sh, tools/schedule-drift.py and the auditor. A half-day line there
+#   would close the market for the whole fleet. Keeping the two lists in two files
+#   means an old reader of the holiday file can never misread a half-day.
+#
+# Why it exists (2026-12-24, Christmas Eve)
+# ------------------------------------------
+#   The session closed at 13:00 ET and the fleet did not know it:
+#     * #04 read its "3:55" candle at 15:40, after the close, and called the entry
+#       "today's 16:00 close";
+#     * #15c described "the 16:00 bell" and a "SETTLED 16:00 close";
+#     * #16 titled its file "US cash session close 16:00 ET";
+#     * #10's "intraday" breadth fired at 14:00, an hour after the close;
+#     * #17's 15:50 pre-close board never ran and left no marker.
+#   window_check.sh now reads this file and prints the session's real close, and
+#   cloud-prompts/_shared/slot-policy.json says what each close-anchored slot does
+#   when its fire time is at or after an early close.
+#
+# Format: one session per line, `YYYY-MM-DD HHMM` (the close, ET). Blank lines and
+# lines starting with # are ignored. Only the dates below are listed; a date that
+# is not here closes at 16:00.
+#
+# VERIFY each new year against the exchange's published calendar
+# (https://www.nyse.com/markets/hours-calendars) before relying on it. The
+# day-after-Thanksgiving and Christmas-Eve sessions are the regular pattern; the
+# July early close depends on the weekday Independence Day falls on and is only
+# listed once the exchange has published it.
+
+# --- 2025 (historical) ---
+2025-07-03 1300
+2025-11-28 1300
+2025-12-24 1300
+
+# --- 2026 ---
+2026-11-27 1300
+2026-12-24 1300
+
+# --- 2027 --- (2027-12-24 is a FULL closure - Christmas observed - and is in nyse-holidays.txt)
+2027-11-26 1300
+
+# --- 2028 ---
+2028-11-24 1300

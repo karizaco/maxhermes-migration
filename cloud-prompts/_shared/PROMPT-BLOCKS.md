@@ -122,6 +122,126 @@ is fetched by that routine's own prompt and skill spec with a capability-marker 
 call. The rule is the same, though: **a helper that is only *called* is not on disk**, so fetch
 it or the run silently degrades.
 
+## RUN STATUS, EARLY CLOSES AND LATENESS (window_check.sh V3)
+
+`window_check.sh` prints more than a pass/fail since 2026-12-27. **The lines below are
+instructions, not decoration** — follow every `note:` it prints.
+
+| Line it prints | What you must do |
+|---|---|
+| `session-close: 16:00 ET` | nothing — a normal session |
+| `session-close: 13:00 ET (EARLY CLOSE on <date>)` | every "close", "16:00 bell", "settled close" and "pre-close read" in this run means **13:00 ET**. Write `session_close_et: "13:00"` and `early_close: true` into the artifact's front matter. Never print "16:00" for that session. |
+| `session-mode: settled-close` | the slot fires after the early close: the session is **over**. Read the 13:00 close as the final print; never call this read "intraday". |
+| `run-status: late` + `lag_min: N` | write `run_status: late` and `lag_min: N` into the front matter and name the lag in the scan line's caveat (`published N min late`). The board is a **reconstruction of the slot**, not a live read — say so in the opener. |
+| `run-status: on_time` | write `run_status: on_time` (or omit it). |
+| `out-of-window: early close - ...` | the policy (`_shared/slot-policy.json`) declined a pre-close slot on an early-close day. Reply with the out-of-window lines; the marker is the audit trail. |
+
+The early-close calendar is `_shared/nyse-early-closes.txt`; what each slot does on one is
+`_shared/slot-policy.json`. Both are fetched at run time — never keep a copy in a prompt.
+
+`push_artifact.sh` (PUSH_ARTIFACT_VERSION 2026-12-27.1) turns the window check's state and the
+artifact's own scan line into a **run record** at `runs/<YYYY-MM>/<date>__<NN>__<slot>.json`
+in the outputs repo, in the same commit as the artifact. You do not write it — but it reads
+your scan line and front matter, so they must be right (see the STATUS CONTRACT below).
+
+## STATUS CONTRACT (one status, said the same way in every place)
+
+A run's status is said in three places — the scan line, the front matter and the chat reply —
+and on 2026-12-23 they disagreed in most of the fleet (`**DEGRADED 1 · ...**` over
+`Status: ok`; `status: ok` beside `degraded_sources: 2`). A reader cannot tell which to trust,
+and the outputs repo's views count the wrong one. So:
+
+1. **One vocabulary.** The front matter's `status:` is exactly one of `ok`, `degraded`,
+   `skipped`, `failed` — the same word as the scan line's state, lower-cased.
+2. **The counts agree.** `**DEGRADED n · ...**` ⇔ `status: degraded` and
+   `degraded_sources: n`. `**OK · ...**` ⇔ `status: ok` and `degraded_sources: 0` (or absent).
+   `status: ok` with `degraded_sources` above 0 is **forbidden** — that run was degraded.
+3. **Lateness is a separate axis.** A late run that is otherwise clean is `status: ok` with
+   `run_status: late`. Do not fold lateness into `status`, and do not invent a `LATE` scan
+   state — the platform stall is already counted in `errors:` (see `## DELIVERY` item 5).
+4. **A body `- Status:` line, if the skill has one, repeats the front matter word.** Never
+   a different word.
+5. `push_artifact.sh` records both claims and sets `status_consistent: false` in the run
+   record when they disagree; the outputs repo's views show that as a defect of the run.
+6. **The routine's own gate wins.** A checker that pins the front matter is the contract for
+   that routine: #26b's `check_premarket_refresh.py` requires `status: ok` and reports a
+   degraded pull through `pull_late` and its `## 5. Source health` section. Do not change a
+   pinned value to satisfy this section - a gate failure blocks the publication.
+
+## SOURCE STATUS (read it before the first data call)
+
+`_shared/source-status.json` is the fleet's machine-readable account of which sources work
+**from the Cloud egress**, with the evidence for each. Fetch it in step 1 (a JSON file, so the
+shell-script `#!` check above does not apply):
+
+```bash
+D=/workspace/source-status.json
+for U in \
+  "https://api.github.com/repos/karizaco/maxhermes-migration/contents/cloud-prompts/_shared/source-status.json?ref=main" \
+  "https://raw.githubusercontent.com/karizaco/maxhermes-migration/main/cloud-prompts/_shared/source-status.json" ; do
+  curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" \
+    -H "Authorization: Bearer ${GITHUB_TOKEN}" -o "$D.tmp" "$U" 2>/dev/null
+  if [ -s "$D.tmp" ] && grep -q '"schema": "source-status/1"' "$D.tmp"; then mv -f "$D.tmp" "$D"; break; fi
+  rm -f "$D.tmp"
+done
+[ -s "$D" ] || echo "source-status: unavailable"
+```
+
+then:
+
+- **`use: skip`** (`retired`, `gated`) — do **not** call the source and do not probe it. Run the
+  entry's `fallback` as your primary path. A `retired` source is the routine's normal path,
+  **not** a degradation: it does not count in `degraded_sources` or `errors:`, and the
+  scan line does not say DEGRADED because of it. Name it once, in `### Method & caveats`:
+  `ntrt-backend: retired (source-status 2026-12-27) - Mode B is the primary`.
+- **`status: down`** — try it **once**, fall through on failure, and count it.
+- **`status: degraded`** — try it, fall through, and count it only if it actually failed.
+- **`client`** — when an entry names a client requirement (e.g. Nasdaq: urllib with a plain
+  `Mozilla/5.0` User-Agent), use exactly that. A Chrome-like UA against `api.nasdaq.com` is
+  a self-inflicted outage, not a finding.
+- **Do not edit the file from a routine.** When a run measures a change (a `down` source
+  answers, an `ok` one fails), say so in the reply's `### Method & caveats` with the evidence;
+  cron #01 and the operator update the file.
+
+If the fetch fails, proceed exactly as before this section existed (probe and fall through)
+and say `source-status: unavailable` in `### Method & caveats`.
+
+## ARTIFACT LAYOUT (a reader gets the point in thirty seconds)
+
+The narrative artifacts had grown until one trading day (2026-12-23) published ~151,000 words
+of markdown — about ten hours of reading — while the signal shrank. Every narrative `.md`
+artifact keeps its skill's sections, but **opens** like this:
+
+1. Front matter, H1, the scan line (`## DELIVERY` item 0) — unchanged.
+2. **`## At a glance`** — at most **five** one-line bullets, in this order:
+   - **what changed since this routine's previous artifact**: names that are *new*, names
+     that *dropped off*, names *still on* (counts plus the top names) — the day-over-day diff
+     is the unit a reader actually uses;
+   - the **one number** that carries the story;
+   - the **one deviation** that most changes how the artifact should be read (a fallback, a
+     late run, an early close) — deviations stay at the top, never only in a caveats section;
+   - where the long detail is (`full table: <file>.csv`).
+3. Then the skill's own sections.
+
+**A pinned skeleton wins.** When the routine's gate pins its headings or front-matter keys
+(today: #04's `check_bonde_artifact.py` requires an exact heading list; #26b's
+`check_premarket_refresh.py` rejects unpinned front-matter keys - the four V3 labels
+`run_status`, `lag_min`, `session_close_et` and `early_close` are pinned there as optional),
+do NOT add a heading or an unpinned key.
+Put the at-a-glance bullets as plain lines directly under the scan line, before the first
+heading, and carry `run_status`/`lag_min`/`early_close` in that block as text. When the skill
+already opens with a summary section (`## TL;DR`, `## Bottom line`), keep it and put the
+diff bullet first inside it, unless its gate fixes that section's line count.
+
+**Tables in the `.md` have at most eight columns.** The full-width table belongs in the
+companion `.csv`; the `.md` shows the columns a reader compares. **An empty table is one
+sentence** ("No name met the gate - 0 of 412 screened"), not a 25-column header over no rows.
+
+**Say a sentence once.** Do not repeat the same caveat in the front matter, a blockquote and
+the body (cross-asset repeated a 120-word sentence three times). Put long method notes in a
+closing `## Method & caveats` section or inside `<details><summary>Method</summary> ...
+</details>` — GitHub renders that collapsed, and the client-safe renderer flattens it.
+
 ---
 
 ## FETCHING A GATE (a checker) — THE MARKER IS THE GATE

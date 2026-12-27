@@ -51,7 +51,10 @@ CONTRACT_VERSION = "premarket-refresh-v5"
 # ---- the pinned front matter, in order (the spec's "The artifact skeleton — PINNED") ----
 REQUIRED_FM = ["date", "cron", "fire_time_et", "snapshot_et", "source", "status",
                "changes_since_morning", "up_3pct", "down_3pct", "screen_complete"]
-OPTIONAL_FM = ["routine", "pull_late", "market_open_at_pull", "morning_brief"]
+OPTIONAL_FM = ["routine", "pull_late", "market_open_at_pull", "morning_brief",
+               # 2026-12-27: the window check V3 labels (PROMPT-BLOCKS.md, RUN STATUS) - #26b is
+               # the routine most often stalled, so it must be able to say so in its front matter.
+               "run_status", "lag_min", "session_close_et", "early_close"]
 CRON_VALUE = "26-agentic-pre-market-brief-refresh"
 
 # ---- the pinned section skeleton (prefix-matched, so "### Thin tape — …" still matches) ----

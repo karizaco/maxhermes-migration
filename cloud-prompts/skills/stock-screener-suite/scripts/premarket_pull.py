@@ -85,6 +85,21 @@ UA = {
     "Referer": "https://www.nasdaq.com/",
     "Accept": "application/json, text/plain, */*",
 }
+# api.nasdaq.com SILENTLY BLOCKS Chrome-like User-Agents from the Cloud egress: measured
+# 2026-12-24 by cron #20, a Chrome/120 UA hangs to its timeout over urllib while a plain
+# "Mozilla/5.0" UA answers HTTP 200 in 0.1-0.6 s (38/38 symbols; see
+# skills/eod-watchlist-snapshot/scripts/fetch_eod_venue.py). This pull sent the Chrome/122
+# UA above to Nasdaq and recorded the tape origin as UNREACHABLE on every fire from
+# 2026-12-18, so the Focus rows shipped with exec_shares 0 (unevidenced) and the gapper
+# flagged 0 names on 7 of 9 sessions. Nasdaq requests now use the plain UA; Cboe and the
+# TradingView scanner keep theirs, which work.
+UA_NASDAQ = {"User-Agent": "Mozilla/5.0", "Accept": "application/json, text/plain, */*"}
+
+
+def _headers_for(url: str) -> dict:
+    return UA_NASDAQ if "api.nasdaq.com" in url else UA
+
+
 NASDAQ_INFO = "https://api.nasdaq.com/api/quote/{sym}/info?assetclass={ac}"
 # ETFs (SPY/QQQ/IWM...) return data:null under assetclass=stocks - they need etf.
 ASSET_CLASSES = ("stocks", "etf")
@@ -179,7 +194,7 @@ def _num(v):
 def _get(url: str, timeout: int = 25):
     """GET + JSON parse. Returns (payload, cache_hit) or (None, None)."""
     try:
-        req = urllib.request.Request(url, headers=UA)
+        req = urllib.request.Request(url, headers=_headers_for(url))
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             cache_hit = resp.headers.get("cache-hit")
             body = resp.read().decode("utf-8", errors="replace")

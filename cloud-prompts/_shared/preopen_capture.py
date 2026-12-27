@@ -12,6 +12,10 @@ CAPTURE_SCRIPT_VERSION: 2026-12-02.2
 # so a STALE copy (one with no market-closed guard) cannot win it.
 # CAPTURE_ANCHOR_ROLL_V1 - the capability marker for the ROLL PROBE: the build that can
 # tell a SHUT market from an OPEN one, instead of calling both of them "closed".
+# CAPTURE_STALE_CAUSE_V1 - the declined capture NAMES WHY the anchor is stale (holiday,
+# weekend, or a fire that ran after the session closed) instead of calling every stale
+# anchor "the market is closed". Not demanded by the fetch ladder: it changes a reason
+# string, not a gate.
 # CAPTURE_EDGAR_FIRST_V1 - the capability marker for the SEGMENT-AWARE CATALYST PIPELINE:
 # SEC EDGAR is consulted FIRST for the small-cap segment, the metered article leg is
 # bounded by the provider's own stated budget, and a provider failure keeps its REASON.
@@ -613,6 +617,63 @@ def _et():
         return ZoneInfo("America/New_York")
     except Exception:
         return datetime.timezone(datetime.timedelta(hours=-5))
+
+
+# WHY THE ANCHOR IS STALE (2026-12-27).
+#
+# A stale anchor with a frozen roll probe means "no session is moving the scanner's
+# figures". That is true on a holiday and on a weekend - and ALSO on a trading day when
+# the checkpoint runs after the close. The 09:50 checkpoints of 2026-12-23 and
+# 2026-12-24 were stalled by the platform and ran at 21:48 and 20:59 ET; both wrote a
+# marker saying "the market is closed" about two TRADING days. A reader of that marker
+# concludes the fleet skipped a holiday; the truth is that the slot ran ten hours late.
+# The cause decides the remedy, so the marker names it.
+EARLY_CLOSES_INLINE = {"2026-11-27": (13, 0), "2026-12-24": (13, 0), "2027-11-26": (13, 0)}
+
+
+def _calendar_lines(name):
+    """The non-comment lines of a _shared calendar file, or None when it is not here.
+    Looked up beside this script and in /workspace (where window_check.sh caches it)."""
+    for d in (os.path.dirname(os.path.abspath(__file__)), "/workspace"):
+        p = os.path.join(d, name)
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as fh:
+                return [ln.split() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
+    return None
+
+
+def stale_anchor_cause(session_date, now=None):
+    """Why no session is moving the scanner: (cause, phrase).
+
+    cause is 'holiday', 'weekend', 'after_close' or 'unknown'. `session_date` is the
+    capture's own date (YYYY-MM-DD); `now` is the read's wall clock (aware, any zone),
+    default now. Pure apart from reading the two calendar files.
+    """
+    et = _et()
+    now_et = (now or datetime.datetime.now(et)).astimezone(et)
+    try:
+        d = datetime.date.fromisoformat(str(session_date))
+    except ValueError:
+        return "unknown", "the cause is unknown (unreadable session date)"
+    if d.weekday() >= 5:
+        return "weekend", f"the market is closed ({d.isoformat()} is a weekend)"
+    hol = _calendar_lines("nyse-holidays.txt") or []
+    if any(row and row[0] == d.isoformat() for row in hol):
+        return "holiday", f"the market is closed (US market holiday {d.isoformat()})"
+    early = dict(EARLY_CLOSES_INLINE)
+    for row in _calendar_lines("nyse-early-closes.txt") or []:
+        if len(row) >= 2 and len(row[1]) == 4 and row[1].isdigit():
+            early[row[0]] = (int(row[1][:2]), int(row[1][2:]))
+    ch, cm = early.get(d.isoformat(), (16, 0))
+    close_at = datetime.datetime(d.year, d.month, d.day, ch, cm, tzinfo=et)
+    if now_et >= close_at:
+        return "after_close", (
+            f"the session already closed - this checkpoint ran at "
+            f"{now_et.strftime('%Y-%m-%d %H:%M')} ET, after the {d.isoformat()} "
+            f"{ch:02d}:{cm:02d} ET close, so there is no pre-market tape left to capture "
+            f"(a late fire, not a closed market)")
+    return "unknown", ("the cause is unknown - a trading day, before the close, yet no "
+                       "session is moving the scanner's figures")
 
 
 # A CREDIT FAILURE IS NOT A "NO NEWS" ANSWER. The gateway answers an exhausted
@@ -2370,7 +2431,8 @@ def build(date_str, checkpoint, top_n=8):
         roll = probe_session_roll(band_rows)
         if not roll.get("live_session"):
             detail = "; ".join(anchor.get("offenders") or [])
-            reason = (f"the market is closed - the scanner's pre-market anchor is stale: "
+            cause, cause_text = stale_anchor_cause(date_str)
+            reason = (f"{cause_text} - the scanner's pre-market anchor is stale: "
                       f"{anchor['matched']}/{anchor['checked']} priced rows match the "
                       f"scanner's own close (floor {ANCHOR_MATCH_FLOOR:.0%}); the roll "
                       f"probe confirms it: {roll.get('live', 0)}/{roll.get('checked', 0)} "
@@ -2378,8 +2440,11 @@ def build(date_str, checkpoint, top_n=8):
                       f"close does not move")
             if detail:
                 reason += f" [{detail}]"
+            # `market_closed` stays the machine flag (exit 3, the .SKIPPED.md marker, the
+            # checker's token); `closed_cause` says which of the states it really was.
             return {"error": f"market_closed: {reason}",
                     "market_closed": True,
+                    "closed_cause": cause,
                     "reason": reason,
                     "anchor": anchor,
                     "roll": roll,
