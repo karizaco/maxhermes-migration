@@ -205,8 +205,31 @@ NYSE_HOLIDAYS_2026 = {
 #
 # VENUE_CALENDAR_PATCH: christmas-eve-2026-12-24
 #
+# --- BOXING DAY SUBSTITUTE - 2026-12-28 (added 2026-12-28 by cron #15b's
+# settlement pass) --- The LSE was CLOSED on Monday 28 December 2026: Boxing
+# Day fell on Saturday 26 December 2026, so the substitute bank holiday is
+# Monday the 28th. The last LSE session was therefore 2026-12-24, and a
+# settlement artifact dated 2026-12-28 must publish that earlier session for
+# an LSE row - the "a venue that did not trade on the artifact's date"
+# exception the REFCLOSE rule above describes. DERIVED FROM THE DATA by this
+# file's own two-symbol rule (a date counts as a closure only if BOTH liquid
+# names missed it): Yahoo carries NO 2026-12-28 daily bar for IMB.L, SER.L,
+# CMCX.L, BTRW.L, BP.L, SHEL.L and HSBA.L (7 names), and every one of their
+# 5-minute intraday series still ends at the 2026-12-24 session - while AAPL
+# carries 98 intraday bars on 2026-12-28, which proves the data path itself
+# was live (the US control). The TradingView scanner agrees independently:
+# all four published uk rows still report the 2026-12-24 session AND the
+# 2026-12-24 change, so the session really did not happen.
+# This entry TIGHTENS the gate as well: a row claiming session 2026-12-28 on
+# the LSE now fails the "closed that day" rule.
+# NO FUTURE DATE IS ADDED - a closure may only be listed once it has been
+# observed, and 2026-12-28 is observed (2026-12-25 and 2026-12-26 are not
+# listed here: only 2026-12-28 was derived from the data).
+#
+# VENUE_CALENDAR_PATCH: boxing-day-substitute-2026-12-28
+#
 VENUE_HOLIDAYS = {
-    "uk": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31"},
+    "uk": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31", "2026-12-28"},
     "germany": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24"},
     "france": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "netherlands": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
