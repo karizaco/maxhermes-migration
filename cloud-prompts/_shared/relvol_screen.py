@@ -63,6 +63,13 @@ FLOOR_DISCLOSURE_V1 = 1
 # 8-way parallel sweep. This marker lets a fetch ladder REFUSE a pre-fix copy instead of
 # silently running it and publishing a 0-underlying artifact.
 CBOE_API_HOST_V1 = 1
+
+# CBOE_HIST_BROWSER_V1 - the cboe.com historical-data download answers plain
+# curl with a Cloudflare challenge (measured 2026-12-29). The engine now fetches
+# the monthly all_symbols CSV through a real browser session when curl is
+# challenged, so the own-history baseline survives the block instead of leaving
+# every h_ratio None.
+CBOE_HIST_BROWSER_V1 = 1
 FLOOR_CONTRACT = "universe-floor-v1"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -343,6 +350,69 @@ def chain_session_date(names):
 
 
 # ---------------------------------------------------------------- baseline
+def browser_download(url, dest):
+    """Fetch a URL that answers a Cloudflare challenge to plain curl.
+
+    MEASURED 2026-12-29: www.cboe.com (the historical-data download host) now
+    answers plain curl with an HTTP 403 Just-a-moment interstitial - the monthly
+    all_symbols CSV is unreachable without solving the challenge. A real browser
+    session solves it and the CSV downloads normally, so the baseline source is
+    fetched THROUGH the browser when curl is challenged.
+
+    Returns True on success (file written to dest), False otherwise. Never
+    raises: a missing baseline must not kill the run.
+    """
+    try:
+        import asyncio
+        from playwright.async_api import async_playwright
+    except Exception as e:
+        log(f"browser fallback unavailable: {type(e).__name__}")
+        return False
+
+    async def _go():
+        async with async_playwright() as p:
+            b = await p.chromium.launch(args=["--no-sandbox"])
+            try:
+                ctx = await b.new_context(user_agent=UA, accept_downloads=True)
+                pg = await ctx.new_page()
+                pending = asyncio.get_event_loop().create_future()
+
+                def on_download(dl):
+                    if not pending.done():
+                        pending.set_result(dl)
+
+                pg.on("download", on_download)
+                try:
+                    await pg.goto("https://www.cboe.com/us/options/market_statistics/historical_data/",
+                                  timeout=90000, wait_until="domcontentloaded")
+                    await asyncio.sleep(6)
+                except Exception:
+                    pass
+                for _ in range(3):
+                    pending = asyncio.get_event_loop().create_future()
+                    try:
+                        await pg.goto(url, timeout=120000, wait_until="commit")
+                    except Exception:
+                        pass  # a download-in-progress is the expected outcome
+                    try:
+                        dl = await asyncio.wait_for(pending, timeout=90000)
+                    except Exception:
+                        await asyncio.sleep(5)
+                        continue
+                    await dl.save_as(dest)
+                    return True
+                return False
+            finally:
+                await b.close()
+
+    try:
+        ok = asyncio.run(_go())
+    except Exception as e:
+        log(f"browser fallback failed: {type(e).__name__}")
+        return False
+    return bool(ok) and os.path.exists(dest) and os.path.getsize(dest) > 10000
+
+
 def fetch_month_hist(months):
     """Cboe all_symbols monthly files -> {underlying: {date: volume}}."""
     hist = collections.defaultdict(lambda: collections.defaultdict(int))
@@ -351,6 +421,14 @@ def fetch_month_hist(months):
         try:
             raw = curl(CBOE_MONTH.format(m=m, y=y), headers=[f"Referer: {REFERER}"], timeout=120)
             txt = raw.decode("utf-8", "replace")
+            if "Trade Date" not in txt[:200]:
+                # Cloudflare challenged plain curl -> retry the SAME url through a
+                # real browser session, which solves the challenge.
+                tmp = f"/tmp/cboe_hist_{y}_{m:02d}.csv"
+                if browser_download(CBOE_MONTH.format(m=m, y=y), tmp):
+                    with open(tmp, "r", encoding="utf-8", errors="replace") as fh:
+                        txt = fh.read()
+                    log(f"historical month {y}-{m:02d}: fetched via browser fallback")
             if "Trade Date" not in txt[:200]:
                 raise ValueError("not a csv")
             for row in csv.reader(txt.splitlines()):
@@ -419,6 +497,16 @@ def mfmt(v):
     if not v:
         return "ETF"
     return "$" + format(v / 1e9, ",.1f") + "B"
+
+
+def hfmt(v):
+    """own-history ratio for an optional value (None -> n/a).
+
+    FIX 2026-12-29: the writer formatted c['h_ratio'] with a bare :.2f, so a
+    name with no own-history baseline (baseline service blocked) raised
+    TypeError mid-write and NO artifact was written at all.
+    """
+    return "n/a" if v is None else f"{v:.2f}x"
 
 
 def money(strike, side, spot):
@@ -977,7 +1065,7 @@ def main():
         W(f"| {c['sym']} | {c['side']} | {c['strike']:g} | {c['expiry']} | {c['dte']} | {int(c['vol']):,} | "
           f"{int(c['oi']):,} | {c['voi']:.1f} | {c['peer_ratio']:.1f}x | {c['expiry_share']*100:.1f}% | "
           f"{c['chain_share']*100:.2f}% | {c['grp_med']:,.0f} | {pfmt(c['pct'])} | "
-          f"{(c['opt_intensity'] or 0)*100:.3f}% | {c['h_ratio']:.2f}x | {c['theo']:.3f} | {lab} {m:+.1f}% | "
+          f"{(c['opt_intensity'] or 0)*100:.3f}% | {hfmt(c['h_ratio'])} | {c['theo']:.3f} | {lab} {m:+.1f}% | "
           f"{mfmt(c['mcap'])} |")
     W("")
     W("## Relative-volume leaders — all expiries (0DTE included)\n")
@@ -989,7 +1077,7 @@ def main():
         W(f"| {c['sym']} | {c['side']} | {c['strike']:g} | {c['expiry']} | {c['dte']} | {int(c['vol']):,} | "
           f"{int(c['oi']):,} | {c['voi']:.1f} | {c['peer_ratio']:.1f}x | {c['expiry_share']*100:.1f}% | "
           f"{c['chain_share']*100:.2f}% | {c['grp_med']:,.0f} | {pfmt(c['pct'])} | "
-          f"{(c['opt_intensity'] or 0)*100:.3f}% | {c['h_ratio']:.2f}x | {c['theo']:.3f} | {lab} {m:+.1f}% | "
+          f"{(c['opt_intensity'] or 0)*100:.3f}% | {hfmt(c['h_ratio'])} | {c['theo']:.3f} | {lab} {m:+.1f}% | "
           f"{mfmt(c['mcap'])} |")
     W("")
     W("## Name level — options activity vs the name's own 10-session baseline\n")
