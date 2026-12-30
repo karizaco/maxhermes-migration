@@ -4,6 +4,7 @@
 EOD_DERIVE_V2
 EOD_DERIVE_V3
 EOD_DERIVE_V4
+EOD_DERIVE_V5
 
 The report is COMPUTED from the published CSV, never hand-written, so the prose cannot
 drift from the numbers. Sections, in this fixed order:
@@ -113,6 +114,31 @@ def fmt_price(x):
     if x is None:
         return "n/a"
     return f"{x:,.2f}"
+
+
+def fmt_cap(x):
+    """Shorten a market cap to its USD magnitude: $2M, $950M, $1.2B, $1.23T.
+
+    The movers table and the chat Signal list carry the cap in this form - the
+    issuer-level USD number the CSV's `market_cap` column holds, shortened so a
+    reader gets the magnitude at a glance. A row with no cap prints an empty
+    cell (the CSV's `NO_CAP` flag says why), never a zero.
+    """
+    if x is None:
+        return ""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return ""
+    if v != v or v <= 0:
+        return ""
+    for limit, div, suffix, places in ((1e12, 1e12, "T", 2), (1e9, 1e9, "B", 1), (1e6, 1e6, "M", 1)):
+        if v >= limit:
+            n = v / div
+            return f"${n:.{places}f}".rstrip("0").rstrip(".") + suffix
+    if v >= 1e3:
+        return f"${v/1e3:.0f}K"
+    return f"${v:.0f}"
 
 
 def main() -> int:
@@ -414,12 +440,12 @@ def main() -> int:
     for title, block in (("Gainers", gainers), ("Losers", losers)):
         A(f"### {title}")
         A("")
-        A("| Ticker | Name | Close | Change | Volume | Rel. volume | ATR % | Sector |")
+        A("| Ticker | Name | Close | Change | Volume | relVol | ATR % | Market cap |")
         A("|---|---|---|---|---|---|---|---|")
         for r in block:
             A(f"| {r['ticker']} | {r['name']} | {r['close']} | {fmt_pct(f(r['change_pct']))} | "
               f"{int(f(r['volume'])):,} | {r['rel_volume'] or 'n/a'} | {r['atr_pct'] or 'n/a'} | "
-              f"{r['sector']} |")
+              f"{fmt_cap(f(r['market_cap'])) if (r.get('market_cap') or '').strip() else ''} |")
         A("")
     A("## Source health")
     A("")

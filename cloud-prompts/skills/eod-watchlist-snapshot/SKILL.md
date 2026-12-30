@@ -1172,11 +1172,47 @@ USD, and the `currency` column says `USD` on every row.
   changes, the advance/decline counts, and the sector table (sector, average move, median
   move, names, up, down, the sector ETF and its move). At least six numeric rows.
 - **`## Top movers`** — the liquid names (volume ≥ 100,000), gainers and losers, with the
-  relative volume and the ATR% so the row carries its own context.
+  relative volume and the ATR% so the row carries its own context. **The table's columns are
+  `Ticker | Name | Close | Change | Volume | relVol | ATR % | Market cap`** (eight, the fleet's
+  table budget): the relative-volume column is headed **`relVol`**, never "relative volume", and
+  the **market cap** is the issuer-level USD number from the CSV's `market_cap` column,
+  shortened (`$2.9M`, `$54.2M`, `$1.2B`, `$1.23T`). A row with no cap prints an EMPTY cell —
+  never `$0`. The `Sector` column that used to sit there moved out of the table and stays in
+  the CSV (and in the TL;DR's headline mover); the cap earned the slot, because a reader
+  cannot size a mover without it.
 - **`## Method & caveats`** — the column count, the market-cap currency and the conversion
   direction, the carrier rule and the dedupe warning, the `data_quality` vocabulary, every
   derived-column definition, the range rule and the never-zero rule, **the settle loop**
   (how the close was settled and confirmed) and **the cap's published basis**.
+
+## 6b. The chat reply — the Signal list carries the market cap (2026-12-29)
+
+**The reply's `### Signal` list is the mover list, so it carries the mover's size.** The shared
+`## DELIVERY` block owns the reply's SECTION layout; this section owns the CONTENT of one
+Signal line, and it is the same shape for the artifact's `## Top movers` table.
+
+**One line per name, in this order:**
+
+```
+- RMSG +95.78% — Real Messenger Corporation, $2.9M, 623.3M shares, relVol 65.71×
+```
+
+- **the ticker**, then the session's change, then the name, then **the market cap**,
+  then the volume, then the relative volume;
+- **the market cap sits right after the name** — it is the issuer-level USD number the CSV's
+  `market_cap` column carries (never the per-line cap, never a quote-service market cap), and
+  it is SHORTENED: `$2.9M`, `$54.2M`, `$1.2B`, `$1.23T` — one decimal below $1B, two from $1T
+  up, `$0` never printed (a row with no cap simply omits the cap clause, and the CSV's
+  `NO_CAP` flag says why);
+- **the relative volume is labelled `relVol`** — `relVol 65.71×`, never "relative volume" and
+  never "rel. volume". The number is the CSV's `rel_volume` column, which this file defines;
+- the volume is shortened to millions of shares (`623.3M shares`) when the exact number is
+  noise, and printed in full below 1M shares.
+
+**Order:** by absolute move, biggest first, gainers then losers, exactly as the artifact's
+movers tables are ordered — the Signal list is a summary of the artifact, never a second
+ranking of its own. **No catalyst clause** unless a catalyst was actually sourced, and no
+"relative volume" wording anywhere in the line.
 
 ## 7. The run-time fetch — the scripts, and the marker that keeps a stale copy out
 
@@ -1193,9 +1229,11 @@ The derive stage is a **script**, not prose, so the numbers cannot drift between
 # EOD_BASE_V1 for the base assembly, EOD_DERIVE_V3 for the derive stage (V3 = the
 # PRIOR_CLOSE_SUPERSEDED anchor rule of 2026-11-23), EOD_QUOTES_V2 for the quote
 # batch (2026-11-27 - a stale copy accepts the literal crumb "Too Many Requests"
-# and resolves 0/4,902 quotes with no error raised) and EOD_DERIVE_V4 for the report
+# and resolves 0/4,902 quotes with no error raised), EOD_DERIVE_V4 for the report
 # builder (2026-11-27 - a stale copy hardcodes a 16:00 ET close and misstates a
-# HALF-DAY session, and omits the short-session `rel_volume` caveat),
+# HALF-DAY session, and omits the short-session `rel_volume` caveat), and
+# EOD_DERIVE_V5 for the report builder's movers table (2026-12-29 - the movers table
+# now carries the MARKET CAP and heads the relative volume `relVol`),
 # and EOD_CONSOLIDATED_V1 for the consolidated-record scripts (2026-12-04 - the
 # exchange's consolidated table supersedes the venue's /info settled print).
 # builder (2026-11-27 - a stale copy hardcodes a 16:00 ET close and misstates a
@@ -1206,7 +1244,7 @@ for SPEC in \
   "fetch_eod_settled.py:EOD_SETTLE_V2" "fetch_eod_venue.py:EOD_SETTLE_V1" \
   "fetch_eod_consolidated.py:EOD_CONSOLIDATED_V1" "patch_eod_consolidated.py:EOD_CONSOLIDATED_V1" \
   "build_eod_base.py:EOD_BASE_V1" "patch_eod_session_closes.py:EOD_BASE_V1" \
-  "eod_derive.py:EOD_DERIVE_V3" "build_eod_report.py:EOD_DERIVE_V4" ; do
+  "eod_derive.py:EOD_DERIVE_V3" "build_eod_report.py:EOD_DERIVE_V5" ; do
   F=${SPEC%%:*}; MARK=${SPEC##*:}
   S=/workspace/eod_scripts/$F
   for U in \
