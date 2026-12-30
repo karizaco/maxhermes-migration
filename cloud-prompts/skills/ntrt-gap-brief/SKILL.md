@@ -57,6 +57,14 @@ Generates the weekday pre-market gapper brief. Replaces the paused `ntrt-pre-mar
   `cloud-prompts/_shared/PROMPT-BLOCKS.md` — prose opener, then `### Signal`,
   `### Method & caveats`, `### Files`, `### Push / errors`. Do **not** invent a reply
   layout for this routine; the shared block is the fleet standard. Its scan line is the first line of the reply and of the artifact. It is not a new section. Do not add, drop, or reorder the sections below because of it, and do not skip the file if the subject is `none`.
+- **`### Signal` carries the market cap.** The shared block's Signal line is one ticker per line;
+  for this routine the line opens with the ticker, the gap % and the **market cap at the
+  pre-market print** - the same number the CSV's `mkt_cap_usd` column carries, and the same
+  basis the $200M floor is tested on: `SEED +105.8% (12M)`, `IONQ +6.9% (14.63B)`,
+  `XRX +10.1% (267M)`. The cap is scaled with the contract's own rendering (section 3): no
+  decimals under $1B, two decimals from $1B to $1T and above $1T, `<1M` for a sub-$1M cap and
+  `n/a` when the screener published no cap at all. It sits in parentheses right after the gap %
+  and never replaces the catalyst clause, which still follows on the same line.
 
 ---
 
