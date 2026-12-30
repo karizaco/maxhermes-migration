@@ -806,6 +806,23 @@ def build_metrics(bridge: Bridge, end_date: str, lookback_days: int, ad_sessions
     if not index_rows:
         raise DataGuardError("the index-ETF series came back empty")
 
+    # --- PARTIAL (holiday) SESSIONS ARE NOT SESSIONS ---------------------------------
+    # shibui carries a partial bar for a NYSE holiday (2026-12-25: 562 quotes against
+    # ~10,380 on every real session). A partial bar poisons the percentile population
+    # (a "74% breadth" computed on 58 joined names) and leaves a NULL divergence that
+    # crashes summarise() with a TypeError on the None format. Rule: a session whose
+    # joined large-cap count is below half the series median is a partial bar and is
+    # dropped from BOTH the breadth series and the index series. The dropped sessions
+    # are recorded in the metrics payload so the artifact can disclose them rather
+    # than dropping them silently.
+    _n_lc_all = sorted(int(r["n_lc"]) for r in breadth_rows)
+    _median_lc = _n_lc_all[len(_n_lc_all) // 2] if _n_lc_all else 0
+    _partial = {r["date"] for r in breadth_rows if int(r["n_lc"]) < _median_lc * 0.5}
+    if _partial:
+        breadth_rows = [r for r in breadth_rows if r["date"] not in _partial]
+        index_rows = [r for r in index_rows if r["date"] not in _partial]
+        globals()["_PARTIAL_SESSIONS_DROPPED"] = sorted(_partial)
+
     sessions = [r["date"] for r in breadth_rows]
     data_date = sessions[-1]
 
@@ -915,6 +932,7 @@ def build_metrics(bridge: Bridge, end_date: str, lookback_days: int, ad_sessions
         "_schema": 1,
         "generated_at_et": datetime.now().astimezone().isoformat(timespec="seconds"),
         "data_date": data_date,
+        "partial_sessions_dropped": sorted(globals().get("_PARTIAL_SESSIONS_DROPPED", [])),
         "history": {
             "sessions": len(series),
             "start": sessions[0],
