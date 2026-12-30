@@ -232,3 +232,52 @@ Yahoo pinned fallback remains the only working route from this egress. The unive
 **-13.99 pp** against the previous fire's published **46.13%** / **570 / 319 / 2** / **-13.87 pp** —
 the drift is disclosed in the artifact rather than reconciled away, and the whole series is rebuilt
 on the current universe.
+## 2026-12-30 - the Yahoo 5-minute grid SHIFTS between pulls, so the helper's pinned pair is not reproducible, and a partial holiday bar crashes the renderer
+
+### Context - the 2026-12-30 14:00 ET fire
+
+The settled layer was clean: window check OK (`fire-date: 2026-12-30`, `replay: no`, `stall_min: 0`, `run-status: on_time`), shibui's newest settled session was **2026-12-29** (10,388 quotes), and the published numbers were
+
+- universe **889 names** (NYSE/NASDAQ/AMEX, cap > $10B)
+- breadth **62.32%** above the 20-DMA, 1-year percentile **70.5**, band `NORMAL`
+- divergence **-17.68 pp**, band `NARROW` (4 of 5 index ETFs above their own 20-DMA)
+- advance/decline **348 / 530 / 11**, ratio **0.657**, 10-session net **+1869**, ADL slope **+313.98/session**
+- live tape (2026-12-30, open): SPY -1.01%, RSP -0.90%, NVDA -2.90%
+- volatility pair **VIX 17.07 / VIX3M 19.34** (ratio 0.883)
+
+### Defect 1 - Yahoo's intraday bar grid is NOT stable between pulls, so the helper's pinned pair is not reproducible
+
+The Cboe delayed-quote CDN answered **HTTP 403** (Cloudflare) from this egress, as it has since 2026-11-19, so the pair came from the Yahoo chart API fallback. That fallback pins the last **closed** 5-minute bar at the fire clock and reads both symbols from that one bar. The pinning logic is right; **the feed underneath it is not.**
+
+The same URL, pulled repeatedly inside one 20-minute window, returned **three different bar grids** for the same session:
+
+| pull | ^VIX bars near the fire clock | ^VIX3M |
+|---|---|---|
+| first | 13:48:31 -> 16.86, 13:53:31 -> 17.02, 14:00:16 -> 17.04 | 13:53:31 -> 19.24 |
+| second | 13:50:00 -> 17.02, 13:55:00 -> 17.07, 14:00:00 -> 17.00 | 13:50:00 -> 19.33 |
+| third | 13:45:00 -> 16.87, 13:50:00 -> 17.02, 13:55:00 -> 17.07 | 13:55:00 -> 19.34 |
+
+Yahoo re-anchors the intraday grid as the session advances: the first pull stamped bars at **13:48:31 / 13:53:31 / 14:00:16** (sub-minute, session-anchored), the later pulls at clean **13:50:00 / 13:55:00 / 14:00:00**. Two consequences, both silent:
+
+1. **The same run can publish two different volatility readings.** The engine's own re-pull selected the bar stamped **13:55:00** and reported **17.02 / 19.32** with a quote time of **14:00:00 ET** - but the bar actually stamped 13:55:00 in that pull carried **17.07 / 19.34**. The label and the value came from different pulls. The 1-minute series is the anchor-free reference: its last bar at or before the fire clock reads **17.07 / 19.34**, which is what the 13:55-stamped 5-minute bar carries once the grid has settled.
+2. **`session_mode` is derived from the grid, so it flips.** The first pull reported `replay` ("later COMPLETED 5m bars exist in the feed") for an **on-time** fire, because the feed carried a 14:00:16-stamped bar while the pinned stamp was 13:53:31. The `_vix_session_mode` rule compares the pinned stamp against the feed's latest closed bar, and a shifted grid makes a 7-minute-old bar look like a later one.
+
+**Measured fix for this run:** the pair was pinned by the Agent via `--vix-json` (the documented override), computed from the **1-minute** series (anchor-free) and cross-checked against the settled 5-minute grid and the bridge's own `^VIX` / `^VIX3M` quote at the same moment (17.04 / 19.34 as_of 13:55:46 ET - agreeing to 0.2% on VIX and to the cent on VIX3M). The published artifact carried **one** pair everywhere: front matter, volatility block, metrics JSON, regime sidecar, and the reply.
+
+**The rule this adds:** when the Cboe CDN is blocked, **do not let the helper pick the bar**. Pull the 1-minute series, take its last bar at or before the fire clock, and pass the pair in with `--vix-json`. The 5-minute series is the better display grid but the worse clock.
+
+### Defect 2 - a partial (holiday) session still crashes the renderer
+
+shibui carries a **562-quote partial bar for 2026-12-25** (NYSE was shut) against ~10,380 on every real session. The fetched helper has no guard for it, and the run **crashed** before writing anything:
+
+    TypeError: unsupported format string passed to NoneType.__format__
+    (in summarise(), on the 2026-12-25 divergence row, which is None because that session has
+    no index-ETF rows)
+
+A partial bar is not a session: it poisons the percentile population (a "74% breadth" computed on 58 joined names) and it leaves a null divergence that the renderer cannot format. The fix applied in-run was to drop sessions whose joined large-cap count falls below half the series median (58 names against a median of 889) - the same rule cron #09's `sweep_pipeline.py` applies to a holiday anchor - and to **disclose the dropped session** in the artifact's method block rather than drop it silently. The 2026-12-29 run carried the same repair and the same disclosure; the upstream helper still has no guard, so the next fire that lands on a holiday inherits the crash.
+
+### What was published
+
+`daily-screens/2026-12-30/breadth-snapshot.md` (+ `.csv`, `.json`, `_regime-intraday.json`), contract checker `tools/check_breadth_artifact.py` OK, all four paths verified on `origin/main`, run record `runs/2026-12/2026-12-30__10__daily-screens-breadth-snapshot.json` with `status_consistent: true`, `stall_min: 0`, `run_status: on_time`, `delivery_lag_min: 22`.
+
+The one degraded source is the Cboe CDN's HTTP 403, and `errors: 1` in the reply matches `degraded_sources: 1` in the front matter.
