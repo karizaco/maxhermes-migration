@@ -1,5 +1,5 @@
 #!/bin/sh
-# PUSH_ARTIFACT_VERSION: 2026-12-27.1
+# PUSH_ARTIFACT_VERSION: 2026-12-30.1
 # POSIX sh (dash-compatible) - runs identically under `sh` or `bash`.
 # push_artifact.sh — the ONE push implementation for the cron fleet.
 #
@@ -317,6 +317,8 @@ for _addp in $ADD_ALL; do
     daily-screens/*/breadth-snapshot.md) _NN=10; _NM=stock-screener-breadth-snapshot ;;
     daily-screens/*/reversal-bullish-3_55.md) _NN=04; _NM=reversal-bullish-3_55 ;;
     daily-screens/*/reversal-bullish-3_55.csv) _NN=04; _NM=reversal-bullish-3_55 ;;
+    daily-screens/*/reversal-bullish-settled.md) _NN=04b; _NM=reversal-bullish-settled ;;
+    daily-screens/*/reversal-bullish-settled.csv) _NN=04b; _NM=reversal-bullish-settled ;;
     daily-screens/*/weekly-ipo.md) _NN=06; _NM=stock-screener-pattern-study-backlog ;;
     daily-screens/*/daily-sweep.md) _NN=09; _NM=stock-screener-daily-sweep-18:30 ;;
     cross-asset/*) _NN=12; _NM=cross-asset-correlation-snapshot ;;
