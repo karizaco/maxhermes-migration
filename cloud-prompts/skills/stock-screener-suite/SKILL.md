@@ -544,6 +544,41 @@ settle. **If none of the three can serve the pair the run FAILS loudly** — a n
 degraded pair, because `uncertainty` reads a missing VIX as `false`. Supply `--vix-json` in
 that case. The published `source` names the source that actually served the numbers.
 
+> **DO NOT LET THE HELPER PICK THE BAR (2026-12-30).** The pinning logic above is right — the
+> **5-minute grid underneath it is not stable.** Measured on the 2026-12-30 fire: the same Yahoo
+> chart URL, pulled three times inside one 20-minute window, returned **three different intraday
+> grids** for the same session (stamps at 13:48:31 / 13:53:31 / 14:00:16, then 13:50:00 /
+> 13:55:00 / 14:00:00, then the settled grid). Yahoo re-anchors the grid as the session
+> advances. Two silent consequences:
+>
+> 1. **The same run can publish two different volatility readings.** The helper's re-pull
+>    selected the bar stamped **13:55:00**, reported **17.02 / 19.32** at quote time
+>    **14:00:00 ET** — and the bar actually stamped 13:55:00 in that pull carried
+>    **17.07 / 19.34**. The label and the value came from different pulls.
+> 2. **\`session_mode\` flips with the grid**, so an on-time fire gets labelled \`replay\`
+>    because a shifted grid makes a 7-minute-old bar look like a later one.
+>
+> **The rule:** when the Cboe CDN is blocked, **pull the 1-MINUTE series yourself**, take its
+> last bar at or before the fire clock (the 1-minute grid is anchor-free and does not shift),
+> and pass the pair in with \`--vix-json\`. Cross-check it against the settled 5-minute grid and
+> the bridge's own \`^VIX\`/\`^VIX3M\` quote at the same moment. On 2026-12-30 the 1-minute
+> reference read **17.07 / 19.34** and the bridge carried **17.04 / 19.34** (as_of 13:55:46 ET) —
+> agreeing to 0.2% on VIX and to the cent on VIX3M. The 5-minute series is the better display
+> grid but the worse clock. **One pair, everywhere:** front matter, volatility block, metrics
+> JSON, regime sidecar and the reply must all carry the SAME numbers.
+
+> **A PARTIAL (HOLIDAY) SESSION CRASHES THE RENDERER (2026-12-30).** shibui carries a
+> **562-quote partial bar for 2026-12-25** (NYSE was shut) against ~10,380 on every real
+> session, and the helper has no guard for it: the run died with \`TypeError: unsupported format
+> string passed to NoneType.__format__\` in \`summarise()\`, on the 2026-12-25 divergence row
+> (None — that session has no index-ETF rows). A partial bar is not a session: it poisons the
+> percentile population (a "74% breadth" computed on 58 joined names) and leaves a null
+> divergence the renderer cannot format. **Guard:** drop sessions whose joined large-cap count
+> is **below half the series median** (58 names against a median of 889) — the same rule cron
+> #09's \`sweep_pipeline.py\` applies to a holiday anchor — and **disclose the dropped session**
+> in the method block rather than dropping it silently. The 2026-12-29 and 2026-12-30 runs both
+> carried this repair and both disclosed it.
+
 > **The replay case, measured.** The 2026-11-19 fire was blocked by a platform token-plan limit
 > for 664 minutes and resumed in place. The live layer was then reconstructed from Yahoo's
 > 5-minute bars pinned to `2026-11-19 14:00:46 ET` — the index proxies, the five index ETFs,
