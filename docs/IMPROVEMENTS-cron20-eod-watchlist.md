@@ -1376,3 +1376,52 @@ be reported as an endpoint outage.
   (200 tool calls/day)") after the vendor sweep spent 25 calls and 6 more cross-read calls
   succeeded. It is a third opinion, not a requirement - the venue print plus Yahoo's 1-minute
   final bar are the close of record and the independent reading.
+
+## 2026-12-31 (cron #20) — the last session of the year: the consolidated table is absent AGAIN, EX_DISTRIBUTION explodes, and the settle tail does not settle
+
+**The exchange's consolidated historical table had NOT published the session row at build time.** A
+direct probe over AAPL/INV/EVRL/NVDA over a 2026-12-20..2027-01-05 window returned rows only
+through **12/30**, and the full 4,866-symbol pull resolved **0 of 4,866 records in 652 s**. That is
+the SECOND consecutive session with the same signature (2026-12-30 behaved identically), so the run
+shipped on the venue's settled print and the Coverage table names the venue as the close basis.
+**Probe the table directly before believing the pull** — the row can be absent (not mis-specified),
+and "the exchange has not published it yet" is a fact about the fire hour, not an outage.
+
+**`EX_DISTRIBUTION` explodes at year-end: 201 rows on 2026-12-31 against 60 on 2026-12-30.** The
+December distribution wave is real (special and year-end dividends across the preferred and REIT
+lines). Those rows are excluded from the movers table AND from the headline, so on a broad down day
+the movers table carries far fewer names than the tape suggests — **the excluded count must be in
+the caveats**, or a reader reads the short table as a quiet tape. The worst affected rows this
+session were `BAC-P-L`, `USB-P-A`, `IIPR`, `EGP`, `ITW`.
+
+**The settle tail does NOT settle faster at year-end.** The probe hit `--max-rounds 12` with **168
+names still moving** (854 symbols changed after pass 1; venue polls 12/12 at final cadence 1). The
+residue is published as it stands and the artifact says so. A year-end session is not easier to
+settle than an ordinary one — the opposite of a half-day.
+
+**The vendor's `country_iso='US'` universe carries ETFs, so its size moves for reasons that have
+nothing to do with new listings.** The 2026-12-31 universe was 4,866 rows against 4,863 on
+2026-12-30: **4 added (AMBX, AXMVV, EIGQ, FLEXV) and 1 removed (LGCY)**, and three of the four
+additions are ETFs. The delta must still be published (section 7b of the skill spec), but it should
+be read as a vendor change, not a market one.
+
+Run facts: 4,861 of 4,866 rows carry a settled close; 4,738 CONFIRMED / 123 UNCONFIRMED / 5
+NO_BAR; 12 settle rounds; the gate passed 34/34 and the settle-contract test passed 8/8. The
+session was a FULL session — the venue's stamp reads *"Closed at Dec 31, 2026 4:00 PM ET"* on 4,827
+of 4,827 settled prints.
+
+**One delivery-mechanics note for the fleet (not specific to #20).** The run record's fields come
+from TWO places: the artifact named by `--add` (the scan line + the front matter) and the shared
+`$REPO_DIR/.window_check.env` (the fire date, stall, lag and run status). Two silent failures
+follow. (1) Passing the **CSV** as `--add` leaves `scan_state`/`scan_line`/`front_matter_*` null
+because a CSV has no scan line — **pass the narrative .md as `--add`**; the CSV still rides along
+because the script stages the routine's whole output tree. (2) `.window_check.env` is ONE file per
+sandbox, so **a sibling routine's fire overwrites it** (#05's 16:30 ET entry replaced #20's 16:00 ET
+one before #20 pushed); the script guards against misattribution (`WC_NN != NN` ⇒ wipe the WC
+fields), so the record silently loses `fire_date`/`stall_min`/`run_status` instead of inheriting
+a neighbour's values. **Re-run `window_check.sh` with THIS routine's `--nn` immediately before
+pushing.** A record already pushed wrong cannot be fixed by the push script (a byte-identical
+artifact exits on "no change" BEFORE `write_run_record`): build a worktree from `origin/main`, write
+the corrected JSON, commit, push with the Basic extraheader, and verify against the GitHub API
+rather than a local ref — a `--depth 1` clone's tracking ref is stale.
+
