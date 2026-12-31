@@ -29,6 +29,45 @@ If this session was NOT started by a scheduled cron run, ignore this section.
 
 # Unusual options flow — daily, ranked by RELATIVE volume
 
+## What changed on 2026-12-31, and why — the published ratio must agree with its own published tag
+
+**The wide book published `put/call 0.85` with a CALL tag, and the routine's own checker
+refused the artifact.** The raw ratio was 0.84579, so the tag was CALL — but 0.85 is NOT
+< 0.85, so the *published* number re-derives MIXED. The tag and the number beside it told
+two different stories, which is exactly the 2026-11-02 failure class in a new place: the
+number is the thing the reader has.
+
+**The fix (in `relvol_screen.py`, marker `RATIO_TAG_CONSISTENCY_V1`):** `published_ratio()`
+returns the ratio AS PUBLISHED and escalates its precision — 2dp, then 3dp, then 4dp — until
+the printed number re-derives the same tag as the raw ratio. The wide book now publishes
+**0.846 with CALL**, and a reader who applies the published thresholds to the printed number
+gets the printed tag. Every published ratio goes through this one helper, and the engine's
+own self-check (`audit_bias_tag`) now verifies the PUBLISHED TEXT as well as the raw ratio,
+so the class cannot recur.
+
+**Two more defects found on the same fire:**
+
+- **The chain classification was unstable across runs.** A genuine XML `AccessDenied` is the
+  CDN's definitive "I do not cover this symbol" answer, but it was being overwritten by a later
+  1015 challenge page. The SAME six symbols flipped between "no listed options series" and
+  "source failure" from one run to the next, so the board reported a different source health
+  for the same session. `AccessDenied` is now remembered across the retry budget: a symbol
+  that ever got it is a scope limit, not a source failure.
+- **The artifact did not open the fleet way.** It now carries YAML front matter (`status`,
+  `degraded_sources`, `run_status`, `lag_min`, `session_close_et`, `early_close`), the
+  scan line derived from the same error list the front matter counts, and an
+  `## At a glance` section whose first bullet is the day-over-day diff against the previous
+  session's artifact. The front matter's `status:` is now ONE word (it used to carry a
+  parenthetical), with the no-listed-series list on its own key.
+
+**Why the rev marker does not move.** `ENGINE_REV` stays 2 — the deployed prompt's fetch
+ladder demands that literal string, and bumping it would reject the file on all three fetch
+URLs and silently demote the headline relative screen to the legacy 8-name fallback. The new
+capability therefore carries its OWN marker, `RATIO_TAG_CONSISTENCY_V1`, which this
+skill's ladder demands alongside the existing ones.
+
+---
+
 ## What changed on 2026-11-20, and why — the chain CDN moved behind Cloudflare
 
 **Measured 2026-11-20: the option-chain endpoint changed hosts, and the old URL now fails
@@ -226,16 +265,23 @@ for U in \
   "https://cdn.jsdelivr.net/gh/karizaco/maxhermes-migration@main/cloud-prompts/_shared/relvol_screen.py" ; do
   curl -sL --max-time 30 -H "Accept: application/vnd.github.raw" -o "$S.tmp" "$U" 2>/dev/null
   # a 404 body is non-empty JSON, and an OLD copy silently lacks the new sections
-  # ALL THREE markers are required: RELVOL_SCREEN_V2 (the engine family), ENGINE_REV=2 (the rev
+  # ALL FIVE markers are required: RELVOL_SCREEN_V2 (the engine family), ENGINE_REV=2 (the rev
   # that adds the universe-labelled front matter, the bias-tag self-check, the wide book and
-  # Pass A) and FLOOR_DISCLOSURE_V1 (the coverage-floor disclosure). The rev marker is what stops
+  # Pass A), FLOOR_DISCLOSURE_V1 (the coverage-floor disclosure), CBOE_API_HOST_V1 (the chain
+  # CDN's new host) and RATIO_TAG_CONSISTENCY_V1 (the published ratio agrees with its own
+  # published tag). The rev marker is what stops
   # a pre-2026-11-06 copy from winning the ladder — the old copy carries RELVOL_SCREEN_V1 too, so
   # one marker cannot tell them apart (RELVOL_SCREEN_V2 is what tells the 2026-12-02
   # bias-headline build apart from its predecessor). The floor marker is what stops a pre-2026-11-16 copy from
-  # winning it: that copy has the rev-2 markers and silently lacks the published floor.
+  # winning it: that copy has the rev-2 markers and silently lacks the published floor. The
+  # ratio marker is what stops a pre-2026-12-31 copy from winning it: that copy publishes a
+  # ROUNDED ratio beside a tag derived from the UNROUNDED one, so the two can contradict each
+  # other — the wide book published 0.85 with a CALL tag on 2026-12-31 and the checker refused
+  # the artifact.
   if head -1 "$S.tmp" 2>/dev/null | grep -q '^#!' && grep -q 'RELVOL_SCREEN_V2' "$S.tmp" 2>/dev/null \
      && grep -q 'ENGINE_REV=2' "$S.tmp" 2>/dev/null && grep -q 'FLOOR_DISCLOSURE_V1' "$S.tmp" 2>/dev/null \
-     && grep -q 'CBOE_API_HOST_V1' "$S.tmp" 2>/dev/null; then
+     && grep -q 'CBOE_API_HOST_V1' "$S.tmp" 2>/dev/null \
+     && grep -q 'RATIO_TAG_CONSISTENCY_V1' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
