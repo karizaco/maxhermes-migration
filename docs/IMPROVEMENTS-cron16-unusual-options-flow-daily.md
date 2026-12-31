@@ -117,3 +117,84 @@ or a JS challenge:
    the honest answer is the real file.
 3. **Make the writer survive `None`.** A degraded column is not a failed run. Fix
    the formatter in the same change, or the next blocked source kills the board.
+
+---
+
+## 5. 2026-12-31 — the published ratio must agree with its own published tag
+
+**The wide book published `put/call 0.85` with a CALL tag, and the routine's own checker
+refused the artifact.** The raw ratio was 0.84579, so the tag was CALL — but 0.85 is NOT
+< 0.85, so the *published* number re-derives MIXED. The tag and the number printed beside
+it told two different stories.
+
+This is the 2026-11-02 failure class in a new place. The 2026-11-02 artifact shipped a tag
+that contradicted its own ratio (0.84 tagged PUT); that defect was fixed by re-deriving the
+tag from the rows. The hole left behind was the *other* half of the contract: the tag was
+derived from the UNROUNDED ratio while the artifact printed a ROUNDED one, so the two could
+still disagree whenever the rounding crossed a threshold.
+
+### The fix
+
+`published_ratio()` in `relvol_screen.py` returns the ratio AS PUBLISHED and escalates its
+precision — 2dp, then 3dp, then 4dp — until the printed number re-derives the same tag as
+the raw ratio. The wide book now publishes **0.846 with CALL**, and a reader who applies the
+published thresholds to the printed number gets the printed tag. `audit_bias_tag()` now
+verifies the PUBLISHED TEXT as well as the raw ratio, so the class cannot recur.
+
+### Two more defects found on the same fire
+
+**The chain classification was unstable across runs.** A genuine XML `AccessDenied` is the
+CDN's definitive "I do not cover this symbol" answer, but it was being overwritten by a
+later 1015 challenge page. The SAME six symbols flipped between "no listed options series"
+and "source failure" from one run to the next — so the board reported a different source
+health for the same session, and `degraded_sources` was sometimes 0 and sometimes 4 for the
+same data. `AccessDenied` is now remembered across the retry budget: a symbol that ever got
+it is a scope limit, not a source failure. (Verified independently: all six answer with
+`AccessDenied` XML on a direct probe, with the browser Referer/Origin headers the CDN needs.)
+
+**A concurrent routine erased this fire's window state.** The window-check state file is
+ONE FILE IN A SHARED SANDBOX: cron #17b's window check overwrote cron #16's state between
+#16's window check and #16's push, so #16's artifact lost its own `run_status` /
+`session_close_et`, and #16's run record came out with a null `fire_date`, a null
+`scheduled_at_et` and a null delivery lag. The shared file is still written (every existing
+reader expects it there), and each routine now ALSO writes a routine-scoped copy
+(`.window_check.env.<NN>`) that only that routine reads. The engine refuses a state whose
+`WC_NAME` names another routine — without that guard a routine with an EARLY CLOSE could
+publish another routine's `session_close_et`. The values happened to agree on 2026-12-31, but
+that was luck, not a contract.
+
+**A RE-RUN of the window check measures the WRONG thing.** Re-running it 44 minutes later
+printed `stall_min: 44` / `run-status: late` — but that is how long the PLATFORM took to
+dispatch the turn (the fire's own verdict, captured at session start, was `stall_min: 0` /
+`on_time`), not how long the work took. The stall is a dispatch measurement; re-running the
+gate later measures the agent's own elapsed time and reports a false late. The fire's
+original verdict was restored.
+
+### The artifact now opens the fleet way
+
+YAML front matter (`status`, `degraded_sources`, `run_status`, `lag_min`,
+`session_close_et`, `early_close`), the H1, a scan line derived from the same error list the
+front matter counts, and an `## At a glance` whose first bullet is the day-over-day diff
+against the previous session's artifact. The front matter's `status:` is now ONE word — it
+used to carry a parenthetical, which broke the STATUS CONTRACT's vocabulary rule — with the
+no-listed-series list on its own key.
+
+### Markers
+
+`ENGINE_REV` stays **2** — the deployed prompt's fetch ladder demands that literal string,
+and bumping it would reject the file on all three fetch URLs and silently demote the
+headline relative screen to the legacy 8-name fallback. The new capability therefore
+carries its OWN marker, `RATIO_TAG_CONSISTENCY_V1`, which the skill's fetch ladder now
+demands alongside the existing four.
+
+### Verification
+
+The patched engine was re-run from a clean state with no local cache (the exact condition
+tomorrow's fire will meet): 58/64 chains, 6 names with no listed options series,
+`errors: []`, exit 0. The regenerated artifact passed `tools/check_options_flow_artifact.py`
+(`PASS: contract satisfied`), and the reply passed the same checker with `--reply`.
+
+```bash
+python3 cloud-prompts/_shared/relvol_screen.py --self-test   # the bias-tag guard bites
+python3 tools/check_options_flow_artifact.py --md options-flow/2026-12-31.md --reply reply.txt
+```
