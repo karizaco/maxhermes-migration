@@ -63,6 +63,12 @@ FLOOR_DISCLOSURE_V1 = 1
 # 8-way parallel sweep. This marker lets a fetch ladder REFUSE a pre-fix copy instead of
 # silently running it and publishing a 0-underlying artifact.
 CBOE_API_HOST_V1 = 1
+# RATIO_TAG_CONSISTENCY_V1 - the PUBLISHED ratio and its PUBLISHED tag must agree (2026-12-31).
+# The wide book published 0.85 with a CALL tag; 0.85 is not < 0.85, so the published number
+# derived MIXED and the routine's own checker refused the artifact. The published ratio now
+# ESCALATES its precision until the printed number re-derives its own tag. This marker is
+# what tells this build apart from a pre-fix copy.
+RATIO_TAG_CONSISTENCY_V1 = 1
 
 # CBOE_HIST_BROWSER_V1 - the cboe.com historical-data download answers plain
 # curl with a Cloudflare challenge (measured 2026-12-29). The engine now fetches
@@ -280,6 +286,7 @@ def _chain_body(url):
 
 def fetch_chain(sym):
     last = None
+    saw_accessdenied = False
     for attempt in range(_CHAIN_RETRIES):
         for url in (CBOE_CHAIN_API, CBOE_CHAIN):
             body, err = _chain_body(url.format(sym=sym))
@@ -291,6 +298,16 @@ def fetch_chain(sym):
                 # a genuine XML AccessDenied = the CDN does not cover this symbol.
                 # It is also what a throttled request can look like, so it is only
                 # accepted once the retry budget is spent.
+                #
+                # It is remembered ACROSS the retry budget, not overwritten by a later
+                # challenge page: the CDN answers a covered-but-throttled symbol with 1015
+                # and an uncovered symbol with AccessDenied, so an AccessDenied seen at
+                # ANY attempt is the definitive answer for that symbol. Measured
+                # 2026-12-31: the SAME six symbols flipped between "no listed options
+                # series" and "source failure" from one run to the next because the last
+                # response won - the board then reported a different source health for the
+                # same session. The tag now follows the DEFINITIVE signal.
+                saw_accessdenied = True
                 last = "no_listed_series (CDN AccessDenied)"
                 continue
             if b"error code: 1015" in head or head[:1] == b"<":
@@ -307,8 +324,10 @@ def fetch_chain(sym):
                 continue
             return sym, j, None
         time.sleep(min(2 ** attempt, 20))
-    if last and "no_listed_series" in last:
-        return sym, None, last
+    if saw_accessdenied:
+        # The CDN says, definitively, that it does not cover this symbol - that is a
+        # SCOPE LIMIT, not a source failure, and it must not be counted as an error.
+        return sym, None, "no_listed_series (CDN AccessDenied)"
     return sym, None, last or "chain_fetch_failed"
 
 
@@ -540,6 +559,46 @@ def round_ratio(ratio, nd=2):
     return round(ratio, nd)
 
 
+def pub_num(stats):
+    """The published ratio as a NUMBER - the same string the artifact prints, so the JSON
+    summary the chat reply quotes can never disagree with the artifact."""
+    try:
+        return float(stats["text"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def published_ratio(ratio):
+    """The ratio AS PUBLISHED, and the tag that this PUBLISHED number implies.
+
+    A published tag must never contradict the number printed beside it. The raw ratio and
+    the printed number can disagree at a threshold boundary: a raw 0.8458 prints as "0.85"
+    at two decimals, and 0.85 is NOT < 0.85, so the published number reads MIXED while the
+    raw ratio says CALL. Measured 2026-12-31: the wide book published "0.85" with a CALL
+    tag, and the routine's own checker (tools/check_options_flow_artifact.py) refused the
+    artifact - correctly.
+
+    So the published precision ESCALATES until the printed number derives the same tag as
+    the raw ratio (2dp, then 3dp, then 4dp). If no precision can (a raw ratio sitting within
+    rounding distance of a threshold), the tag follows the PRINTED number - the number the
+    reader actually sees is the one the tag has to describe.
+    """
+    if ratio is None:
+        return ("unavailable", "UNAVAILABLE")
+    try:
+        if ratio == float("inf") or ratio != ratio:
+            return ("unavailable", "UNAVAILABLE")
+    except TypeError:
+        return ("unavailable", "UNAVAILABLE")
+    raw_tag = tag_from_ratio(ratio)
+    for nd in (2, 3, 4):
+        text = "%.*f" % (nd, ratio)
+        if tag_from_ratio(float(text)) == raw_tag:
+            return (text, raw_tag)
+    text = "%.2f" % ratio
+    return (text, tag_from_ratio(float(text)))
+
+
 def tag_from_ratio(ratio):
     """The FIXED bias-tag rule: the tag names the side that DOMINATES the ratio.
 
@@ -563,13 +622,119 @@ class BiasTagMismatch(Exception):
     """A published tag contradicts the ratio it was derived from. Hard error: never publish it."""
 
 
-def audit_bias_tag(rows, label, published_tag, published_ratio):
-    """Re-derive the bias tag from the ROWS and compare it with the published tag.
+
+def window_state():
+    """The window check's own state file, read as KNOWN KEYS ONLY (never eval'd).
+
+    `window_check.sh` writes WC_RUN_STATUS / WC_SESSION_CLOSE / WC_EARLY_CLOSE / WC_STALL_MIN
+    there, and the fleet's STATUS CONTRACT says a run's status is said in three places - the
+    scan line, the front matter and the chat reply. This engine can only publish the front
+    matter, so it reads the same file the push helper reads. If the file is absent the run
+    simply does not claim to know.
+    """
+    path = os.environ.get("WINDOW_CHECK_STATE_FILE", "/workspace/.window_check.env")
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if "=" not in line or line.startswith("#"):
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                if k in ("WC_RUN_STATUS", "WC_SESSION_CLOSE", "WC_EARLY_CLOSE", "WC_STALL_MIN",
+                         "WC_REPLAY", "WC_FIRE_DATE"):
+                    out[k] = v.strip().strip('"')
+    except OSError:
+        return {}
+    return out
+
+
+def fetch_prev_artifact(session):
+    """The previous SESSION's artifact, for the day-over-day diff.
+
+    Returns (date_str, text) or (None, None). The candidates are the previous weekdays; the
+    first one that answers 200 with a real artifact wins (a holiday leaves a gap, so the
+    search walks back rather than assuming yesterday). Best effort: a failure here must
+    degrade ONE bullet, never the board.
+    """
+    for back in range(1, 6):
+        d = session - datetime.timedelta(days=back)
+        if d.weekday() >= 5:      # Sat/Sun are never sessions
+            continue
+        for u in (f"https://raw.githubusercontent.com/karizaco/minimax-cloud-outputs/main/options-flow/{d}.md",
+                  f"https://api.github.com/repos/karizaco/minimax-cloud-outputs/contents/options-flow/{d}.md?ref=main"):
+            try:
+                raw = curl(u, headers=["Accept: application/vnd.github.raw"], timeout=25)
+            except Exception:
+                continue
+            if not raw:
+                continue
+            text = raw.decode("utf-8", "replace")
+            if '"message"' in text[:200] and "Unusual options flow" not in text:
+                continue
+            if "Unusual options flow" in text:
+                return d.isoformat(), text
+    return None, None
+
+
+def _first_table_tickers(text, heading_pred):
+    """The tickers of the FIRST markdown table under the first heading matching heading_pred.
+
+    Only the FIRST table: a section can carry a second table (the quiet-names table), and a
+    diff computed against a merged list is a diff against nothing.
+    """
+    lines = text.splitlines()
+    sec, in_sec, in_tbl = "", False, False
+    names, seen = [], set()
+    for i, line in enumerate(lines):
+        if line.startswith("#"):
+            if in_sec:
+                break
+            sec = line.lstrip("#").strip().lower()
+            in_sec = heading_pred(sec)
+            continue
+        if not in_sec:
+            continue
+        if not line.startswith("|"):
+            if in_tbl:
+                break
+            continue
+        if not in_tbl:
+            # the header row of the table
+            if i + 1 < len(lines) and re.match(r"^\s*\|[\s:|-]+\|\s*$", lines[i + 1]):
+                in_tbl = True
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not cells or cells[0].lower() in ("ticker", "name", "rank", "") or set(cells[0]) <= set("-: "):
+            continue
+        if cells[0] not in seen:
+            seen.add(cells[0])
+            names.append(cells[0])
+    return names
+
+
+def prev_leader_names(text):
+    """The tickers of the previous artifact's MULTI-DAY relative-leaders table, in order."""
+    return _first_table_tickers(text, lambda sec: "relative-volume leaders" in sec and "multi-day" in sec)
+
+
+def prev_own_history_names(text):
+    """The tickers of the previous artifact's own-history table, in order."""
+    return _first_table_tickers(text, lambda sec: "own 10-session baseline" in sec)
+
+
+def audit_bias_tag(rows, label, published_tag, published_text):
+    """Re-derive the bias tag from the ROWS and compare it with the published one.
 
     This is deliberately a second, independent derivation: `slice_stats` computes the tag
     from the same ratio it publishes, so comparing those two values could never fail. Here
     the tag is re-derived from the row set itself, so a bug in the stats path (a ratio
     computed over the wrong population, a tag copied from another slice) is caught.
+
+    AND the published TEXT has to agree with the tag on its own: a tag printed beside a
+    number that derives a DIFFERENT tag is a contradiction the reader sees (the 2026-12-31
+    wide book published "0.85" with a CALL tag).
 
     A mismatch is a HARD ERROR: the artifact is NOT written.
     """
@@ -578,17 +743,35 @@ def audit_bias_tag(rows, label, published_tag, published_ratio):
     if c <= 0:
         ratio = None
         expected = "UNAVAILABLE"
+        expected_text = "unavailable"
     else:
         ratio = p / c
-        expected = tag_from_ratio(ratio)
+        expected_text, expected = published_ratio(ratio)
+    if published_text is None:
+        published_text = "unavailable"
+    elif isinstance(published_text, (int, float)):
+        published_text = fmt_ratio(float(published_text))
     if (published_tag == "UNAVAILABLE" and expected == "UNAVAILABLE"
-            and published_ratio is None):
+            and published_text == "unavailable"):
         return expected
-    if (expected != published_tag or ratio is None or published_ratio is None
-            or abs(ratio - published_ratio) > 0.005):
+    try:
+        text_tag = tag_from_ratio(float(published_text))
+    except (TypeError, ValueError):
+        text_tag = None
+    if text_tag != published_tag:
         raise BiasTagMismatch(
-            f"{label}: published tag {published_tag} / ratio {fmt_ratio(published_ratio)} but the rows "
-            f"re-derive to {expected} / {fmt_ratio(ratio)} (calls {c:,.0f}, puts {p:,.0f})")
+            f"{label}: published tag {published_tag} but the PUBLISHED number "
+            f"{published_text!r} derives {text_tag} - a tag must not contradict its own ratio")
+    if expected != published_tag:
+        raise BiasTagMismatch(
+            f"{label}: published tag {published_tag} / number {published_text!r} but the rows "
+            f"re-derive to {expected} / {expected_text} (calls {c:,.0f}, puts {p:,.0f})")
+    if ratio is None:
+        raise BiasTagMismatch(f"{label}: a numeric ratio was published with no call volume")
+    if abs(ratio - float(published_text)) > 0.005:
+        raise BiasTagMismatch(
+            f"{label}: published number {published_text!r} is not the ratio the rows imply "
+            f"({fmt_ratio(ratio)}) (calls {c:,.0f}, puts {p:,.0f})")
     return expected
 
 
@@ -893,12 +1076,12 @@ def main():
         p = sum(r["vol"] for r in rows if r["side"] == "P")
         if not rows or c <= 0:
             return dict(rows=len(rows), c=int(c), p=int(p), ratio=None, tag="UNAVAILABLE",
-                        pc=0.0, pp=0.0, pr=None)
+                        text="unavailable", pc=0.0, pp=0.0, pr=None)
         ratio = p / c
-        tag = tag_from_ratio(ratio)
+        text, tag = published_ratio(ratio)
         pc = sum(r["vol"] * r["theo"] for r in rows if r["side"] == "C")
         pp = sum(r["vol"] * r["theo"] for r in rows if r["side"] == "P")
-        return dict(rows=len(rows), c=int(c), p=int(p), ratio=ratio, tag=tag,
+        return dict(rows=len(rows), c=int(c), p=int(p), ratio=ratio, tag=tag, text=text,
                     pc=pc, pp=pp, pr=(pp / pc if pc else None))
 
     wl_tickers, wl_status = fetch_watchlist()
@@ -967,8 +1150,46 @@ def main():
 
     leg_pr = leg_stats["pr"]
     leg_pr_s = f"{leg_pr:.2f}" if leg_pr is not None else "n/a"
+    # ---- THE OPENING BLOCK: front matter, H1, scan line ----
+    # The STATUS CONTRACT says a run's status is said in three places - the scan line, the
+    # front matter and the chat reply - and they must AGREE. The scan line is therefore
+    # derived from the same `errors` list the front matter counts, never written by hand.
+    wst = window_state()
+    run_status = wst.get("WC_RUN_STATUS", "unknown")
+    sc_et = wst.get("WC_SESSION_CLOSE", "")
+    early_close = wst.get("WC_EARLY_CLOSE", "").lower() == "yes"
+    stall_min = wst.get("WC_STALL_MIN", "")
+    replay = wst.get("WC_REPLAY", "").lower() == "yes"
+    n_deg = len(errors)
+    W("---")
+    W(f"date: {args.date}")
+    W("cron: 16-unusual-options-flow-daily")
+    W("engine_marker: RELVOL_SCREEN_V2")
+    W(f"engine_rev: {ENGINE_REV}")
+    W(f"status: {'degraded' if n_deg else 'ok'}")
+    W(f"degraded_sources: {n_deg}")
+    W(f"run_status: {run_status}")
+    if stall_min:
+        W(f"lag_min: {stall_min}")
+    if sc_et:
+        hhmm = sc_et if ":" in sc_et else f"{sc_et[:2]}:{sc_et[2:]}"
+        W(f"session_close_et: \"{hhmm}\"")
+    W(f"early_close: {'true' if early_close else 'false'}")
+    if replay:
+        W("replay: true")
+    W("---")
+    W("")
     W(f"# Unusual options flow by RELATIVE volume — {args.date} "
       f"({session.strftime('%A')}, US cash session close 16:00 ET)\n")
+    if n_deg:
+        scan_caveat = f"{n_deg} source(s) degraded"
+    elif no_series:
+        scan_caveat = f"{len(no_series)} name(s) without a listed options series"
+    else:
+        scan_caveat = "all sources nominal"
+    scan_head = ("DEGRADED " + str(n_deg)) if n_deg else "OK"
+    W("**" + scan_head + " · unusual options flow, top-" + str(args.universe)
+      + " relative screen · " + scan_caveat + "**\n")
     W("```")
     W(f"date: {args.date}")
     W("cron: 16-unusual-options-flow-daily")
@@ -1008,21 +1229,21 @@ def main():
     W(f"coverage_floor_scope: {scope_line}")
     W(f"series_book_universe: the {len(PASS_B)} Pass-B mega-caps ({', '.join(PASS_B)}) — legacy absolute "
       f"method, continuity with the published put/call series since 2026-10-16")
-    W(f"series_book_bias: {leg_stats['tag']} (put/call {fmt_ratio(leg_stats['ratio'])}) — contract-count ratio on "
+    W(f"series_book_bias: {leg_stats['tag']} (put/call {leg_stats['text']}) — contract-count ratio on "
       f"series_book_universe")
-    W(f"series_book_economic_bias: {leg_econ['tag']} (put/call {fmt_ratio(leg_econ['ratio'])}) — theo >= $0.05 slice "
+    W(f"series_book_economic_bias: {leg_econ['tag']} (put/call {leg_econ['text']}) — theo >= $0.05 slice "
       f"on series_book_universe")
     W(f"series_book_premium_ratio: {leg_pr_s} — premium-dollar ratio on series_book_universe")
     W(f"wide_book_universe: the {len(names)}-name relative-screen universe — the SAME legacy absolute method "
       f"applied to it (population-matched read for the series book)")
-    W(f"wide_book_bias: {wide_stats['tag']} (put/call {fmt_ratio(wide_stats['ratio'])}) — contract-count ratio on "
+    W(f"wide_book_bias: {wide_stats['tag']} (put/call {wide_stats['text']}) — contract-count ratio on "
       f"wide_book_universe")
-    W(f"wide_book_economic_bias: {wide_econ['tag']} (put/call {fmt_ratio(wide_econ['ratio'])}) — theo >= $0.05 slice "
+    W(f"wide_book_economic_bias: {wide_econ['tag']} (put/call {wide_econ['text']}) — theo >= $0.05 slice "
       f"on wide_book_universe")
     if pass_a_stats:
         W(f"pass_a_universe: the published watchlist (refs/watchlist.yaml) — {len(wl_tickers)} tickers "
           f"({', '.join(wl_tickers)}), scanned with the legacy absolute method")
-        W(f"pass_a_bias: {pass_a_stats['tag']} (put/call {fmt_ratio(pass_a_stats['ratio'])}) — contract-count ratio "
+        W(f"pass_a_bias: {pass_a_stats['tag']} (put/call {pass_a_stats['text']}) — contract-count ratio "
           f"on pass_a_universe")
     else:
         W(f"pass_a_universe: none — the published watchlist is "
@@ -1037,20 +1258,83 @@ def main():
     W("universe_source: TradingView america scanner (top-N by cash volume)")
     W(f"baseline_source: Cboe historical options volume (all_symbols, {len(months)} monthly files) — "
       f"own-history measured on {base_date}")
-    W(f"status: {'ok' if not errors else 'degraded'}"
-      + (f" (no listed options series for: {', '.join(sorted(no_series))})" if no_series else ""))
+    W(f"status: {'ok' if not errors else 'degraded'}")
+    W(f"degraded_sources: {len(errors)}")
+    if no_series:
+        W(f"no_listed_options_series: {', '.join(sorted(no_series))}")
     W("```\n")
 
 
+    # ---- AT A GLANCE (the fleet opening: five one-line bullets) ----
+    # 1. what changed since the previous artifact (new / dropped off / still on),
+    # 2. the one number that carries the story, 3. the one deviation, 4. where the detail is.
+    prev_date, prev_text = fetch_prev_artifact(session)
+    gl = []
+    if prev_text:
+        pl = prev_leader_names(prev_text)
+        po = prev_own_history_names(prev_text)
+        today_l = []
+        for c in multi[:20]:
+            if c["sym"] not in today_l:
+                today_l.append(c["sym"])
+        today_o = [r["sym"] for r in nr[:20]]
+        pl_set = set(pl)
+        po_set = set(po)
+        tl_set = set(today_l)
+        new_l = [s for s in today_l if s not in pl_set]
+        drop_l = [s for s in pl[:10] if s not in tl_set]
+        still_o = [s for s in today_o if s in po_set]
+        new_o = [s for s in today_o if s not in po_set]
+        gl.append("- **Since the last session** (" + prev_date + "): "
+                  + str(len(new_l)) + " new name(s) on the relative screen ("
+                  + (", ".join(new_l[:5]) or "none") + "), "
+                  + str(len(drop_l)) + " dropped off ("
+                  + (", ".join(drop_l[:5]) or "none") + "); "
+                  + str(len(still_o)) + " of the own-history leaders are still on the board"
+                  + ((", ".join([", with " + str(len(new_o)) + " new (" + ", ".join(new_o[:4]) + ")"]) if new_o else ""))
+                  + ".")
+    else:
+        gl.append("- **Since the last session:** the previous artifact was not reachable from this egress,"
+                  " so the day-over-day diff was NOT MEASURED - do not read that as no change.")
+    lead = multi[0] if multi else None
+    if lead:
+        l_sym = lead["sym"]
+        l_side = lead["side"]
+        l_strike = lead["strike"]
+        l_exp = lead["expiry"]
+        l_share = lead["expiry_share"] * 100.0
+        l_peer = lead["peer_ratio"]
+        gl.append("- **The one number:** " + l_sym + " " + ("%g" % l_strike) + "-strike "
+                  + ("put" if l_side == "P" else "call") + " expiring " + l_exp + " took "
+                  + ("%.0f" % l_share) + "% of that expiry flow at " + ("%.0f" % l_peer)
+                  + "x its own chain peer.")
+    failed_syms = ", ".join(e.split(":")[0].replace("chain_", "") for e in errors[:6])
+    dev = "- **The deviation:** "
+    if errors:
+        dev += (str(len(errors)) + " chain fetch(es) failed against the Cboe CDN (" + failed_syms
+               + "), so " + str(len(uni) - len(names)) + " of " + str(len(uni))
+               + " universe names carry no chain this session; ")
+    else:
+        dev += ("no source failed, but " + str(len(uni) - len(names)) + " of " + str(len(uni))
+                + " universe names have no listed options series at the Cboe CDN and carry no chain"
+                + " - a scope limit, not a data failure; ")
+    dev += "the own-history baseline is measured on " + base_date + "."
+    gl.append(dev)
+    gl.append("- **Where the detail is:** this file - the multi-day relative leaders, the all-expiry board, the"
+              " name-level own-history table, the contrast table, the series book, the wide book and Pass A.")
+    W("## At a glance\n")
+    for g in gl[:5]:
+        W(g + "\n")
+    W("")
     W("## Headline — relative-volume leaders, multi-day book (DTE ≥ 1)\n")
     # THE BIAS TAG IS THE HEADLINE (2026-12-02). Measured over the November runs,
     # the names this book publishes had NO directional edge: the call side and the
     # put side both fell (-4.28% at T+5 against SPY, n=141), because the composite
     # ranks UNUSUAL FLOW, not direction. So the headline must carry the bias tag
     # and say what the book is, or a reader takes it as a long/short list.
-    W(f"**Bias: {wide_stats['tag']}** (put/call {fmt_ratio(wide_stats['ratio'])} on the "
+    W(f"**Bias: {wide_stats['tag']}** (put/call {wide_stats['text']} on the "
       f"{len(names)}-name relative-screen universe book; series book {leg_stats['tag']}, put/call "
-      f"{fmt_ratio(leg_stats['ratio'])}). **This book ranks UNUSUAL FLOW, not direction.** "
+      f"{leg_stats['text']}). **This book ranks UNUSUAL FLOW, not direction.** "
       f"The names are not a long list and not a short list — measured over the "
       f"November runs the call side and the put side both fell, so the direction has "
       f"to come from the bias tag above, not from the table.\n")
@@ -1132,16 +1416,16 @@ def main():
       f"section describes THOSE {len(PASS_B)} names and nothing else — it is not the relative screen's "
       f"population. The legacy method, unchanged: per-underlying top-{LEGACY_TOPN} by volume, 4 earliest "
       f"listed expiries, V/OI ≥ {LEGACY_MIN_VOI}, volume ≥ {LEGACY_MIN_VOL}, DTE ≤ {LEGACY_MAX_DTE}. "
-      f"**Bias tag: {leg_stats['tag']}** (put/call {fmt_ratio(leg_stats['ratio'])}), thresholds "
+      f"**Bias tag: {leg_stats['tag']}** (put/call {leg_stats['text']}), thresholds "
       f"< {BIAS_CALL_BELOW} → CALL, > {BIAS_PUT_ABOVE} → PUT, else MIXED.\n")
     W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
     W("|---|---|---|---|---|---|---|")
     W(f"| All kept (series method) | {len(PASS_B)} Pass-B mega-caps | {leg_stats['rows']} | {leg_stats['c']:,} | {leg_stats['p']:,} | "
-      f"{fmt_ratio(leg_stats['ratio'])} | **{leg_stats['tag']}** |")
+      f"{leg_stats['text']} | **{leg_stats['tag']}** |")
     W(f"| Economic flow (theo >= $0.05) | {len(PASS_B)} Pass-B mega-caps | {leg_econ['rows']} | {leg_econ['c']:,} | {leg_econ['p']:,} | "
-      f"{fmt_ratio(leg_econ['ratio'])} | **{leg_econ['tag']}** |")
+      f"{leg_econ['text']} | **{leg_econ['tag']}** |")
     W(f"| Open-interest floor (OI >= 50) | {len(PASS_B)} Pass-B mega-caps | {leg_oif['rows']} | {leg_oif['c']:,} | {leg_oif['p']:,} | "
-      f"{fmt_ratio(leg_oif['ratio'])} | **{leg_oif['tag']}** |")
+      f"{leg_oif['text']} | **{leg_oif['tag']}** |")
     W("")
     itm_prem = sum(r["vol"] * r["theo"] for r in leg if (
         (r["side"] == "C" and r["strike"] < (names[r["sym"]].get("close") or 1e9))
@@ -1179,13 +1463,13 @@ def main():
     W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
     W("|---|---|---|---|---|---|---|")
     W(f"| All kept (legacy method, wide universe) | {len(names)} names | {wide_stats['rows']} | "
-      f"{wide_stats['c']:,} | {wide_stats['p']:,} | {fmt_ratio(wide_stats['ratio'])} | **{wide_stats['tag']}** |")
+      f"{wide_stats['c']:,} | {wide_stats['p']:,} | {wide_stats['text']} | **{wide_stats['tag']}** |")
     W(f"| Economic flow (theo >= $0.05) | {len(names)} names | {wide_econ['rows']} | {wide_econ['c']:,} | "
-      f"{wide_econ['p']:,} | {fmt_ratio(wide_econ['ratio'])} | **{wide_econ['tag']}** |")
+      f"{wide_econ['p']:,} | {wide_econ['text']} | **{wide_econ['tag']}** |")
     W("")
     W(f"**Reading the two books together:** series book (the {len(PASS_B)} mega-caps) put/call "
-      f"{fmt_ratio(leg_stats['ratio'])} → **{leg_stats['tag']}**; wide book (the {len(names)} most-traded names) "
-      f"put/call {fmt_ratio(wide_stats['ratio'])} → **{wide_stats['tag']}**. A reader who sees only one of these "
+      f"{leg_stats['text']} → **{leg_stats['tag']}**; wide book (the {len(names)} most-traded names) "
+      f"put/call {wide_stats['text']} → **{wide_stats['tag']}**. A reader who sees only one of these "
       f"numbers is reading one population and will assume it is the market.\n")
 
     W("## Pass A — the published watchlist\n")
@@ -1199,11 +1483,11 @@ def main():
         W("| Slice | Universe | Rows | Call volume | Put volume | P/C | Tag |")
         W("|---|---|---|---|---|---|---|")
         W(f"| All kept (legacy method) | {len(wl_tickers)} watchlist names | {pass_a_stats['rows']} | "
-          f"{pass_a_stats['c']:,} | {pass_a_stats['p']:,} | {fmt_ratio(pass_a_stats['ratio'])} | "
+          f"{pass_a_stats['c']:,} | {pass_a_stats['p']:,} | {pass_a_stats['text']} | "
           f"**{pass_a_stats['tag']}** |")
         if pass_a_econ:
             W(f"| Economic flow (theo >= $0.05) | {len(wl_tickers)} watchlist names | {pass_a_econ['rows']} | "
-              f"{pass_a_econ['c']:,} | {pass_a_econ['p']:,} | {fmt_ratio(pass_a_econ['ratio'])} | "
+              f"{pass_a_econ['c']:,} | {pass_a_econ['p']:,} | {pass_a_econ['text']} | "
               f"**{pass_a_econ['tag']}** |")
         W("")
         W("**Pass A — top 10 strikes by V/OI:**\n")
@@ -1312,18 +1596,18 @@ def main():
     # artifact shipped a tag that contradicted its ratio (0.84 tagged PUT) and the series has been
     # re-read off that file ever since; a mismatch aborts the write rather than publishing it again.
     try:
-        audit_bias_tag(leg, "series_book (all kept)", leg_stats["tag"], leg_stats["ratio"])
+        audit_bias_tag(leg, "series_book (all kept)", leg_stats["tag"], leg_stats["text"])
         audit_bias_tag([r for r in leg if r["theo"] >= 0.05], "series_book (economic slice)",
-                       leg_econ["tag"], leg_econ["ratio"])
+                       leg_econ["tag"], leg_econ["text"])
         audit_bias_tag([r for r in leg if r["oi"] >= 50], "series_book (OI floor)",
-                       leg_oif["tag"], leg_oif["ratio"])
-        audit_bias_tag(wide, "wide_book (all kept)", wide_stats["tag"], wide_stats["ratio"])
+                       leg_oif["tag"], leg_oif["text"])
+        audit_bias_tag(wide, "wide_book (all kept)", wide_stats["tag"], wide_stats["text"])
         audit_bias_tag([r for r in wide if r["theo"] >= 0.05], "wide_book (economic slice)",
-                       wide_econ["tag"], wide_econ["ratio"])
+                       wide_econ["tag"], wide_econ["text"])
         if pass_a_stats:
-            audit_bias_tag(pass_a_rows, "pass_a (all kept)", pass_a_stats["tag"], pass_a_stats["ratio"])
+            audit_bias_tag(pass_a_rows, "pass_a (all kept)", pass_a_stats["tag"], pass_a_stats["text"])
             audit_bias_tag([r for r in pass_a_rows if r["theo"] >= 0.05], "pass_a (economic slice)",
-                           pass_a_econ["tag"], pass_a_econ["ratio"])
+                           pass_a_econ["tag"], pass_a_econ["text"])
     except BiasTagMismatch as e:
         log(f"BIAS TAG SELF-CHECK FAILED: {e}")
         print(json.dumps({"ok": False, "error": "bias_tag_mismatch", "detail": str(e),
@@ -1351,19 +1635,19 @@ def main():
                       "contracts_in_window": len(cont), "eligible": len(elig),
                       "multi_day": len(multi), "baseline_session": base_date,
                       "baseline_symbols": len(own),
-                      "series_bias": leg_stats["tag"], "series_ratio": round_ratio(leg_stats["ratio"]),
+                      "series_bias": leg_stats["tag"], "series_ratio": pub_num(leg_stats),
                       "series_rows": leg_stats["rows"],
                       "series_universe": "the 8 Pass-B mega-caps (" + ", ".join(PASS_B) + ")",
                       "series_premium_ratio": (round(leg_stats["pr"], 2) if leg_stats["pr"] is not None else None),
-                      "series_econ_bias": leg_econ["tag"], "series_econ_ratio": round_ratio(leg_econ["ratio"]),
-                      "wide_bias": wide_stats["tag"], "wide_ratio": round_ratio(wide_stats["ratio"]),
+                      "series_econ_bias": leg_econ["tag"], "series_econ_ratio": pub_num(leg_econ),
+                      "wide_bias": wide_stats["tag"], "wide_ratio": pub_num(wide_stats),
                       "wide_rows": wide_stats["rows"],
                       "wide_universe": f"the {len(names)}-name relative-screen universe",
-                      "wide_econ_bias": wide_econ["tag"], "wide_econ_ratio": round_ratio(wide_econ["ratio"]),
+                      "wide_econ_bias": wide_econ["tag"], "wide_econ_ratio": pub_num(wide_econ),
                       "pass_a_status": wl_status,
                       "pass_a_universe": (", ".join(wl_tickers) if wl_tickers else None),
                       "pass_a_bias": (pass_a_stats["tag"] if pass_a_stats else None),
-                      "pass_a_ratio": (round_ratio(pass_a_stats["ratio"]) if pass_a_stats else None),
+                      "pass_a_ratio": (pub_num(pass_a_stats) if pass_a_stats else None),
                       "bias_tag_thresholds": f"<{BIAS_CALL_BELOW}=CALL, >{BIAS_PUT_ABOVE}=PUT, else MIXED",
                       "bias_tag_selfcheck": "passed",
                       "top_relative": [f"{c['sym']} {c['side']} {c['strike']:g} {c['expiry']}"
