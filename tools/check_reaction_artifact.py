@@ -228,23 +228,55 @@ NYSE_HOLIDAYS_2026 = {
 #
 # VENUE_CALENDAR_PATCH: boxing-day-substitute-2026-12-28
 #
+#
+# --- YEAR-END 2026-12-31 (added 2026-12-31 by cron #15b's settlement pass) ---
+# Nine EU venues were CLOSED on Thursday 31 December 2026, so their last session
+# was 2026-12-30 and a settlement artifact dated 2026-12-31 must publish that
+# earlier session honestly - the "a venue that did not trade on the artifact's
+# date" exception the REFCLOSE rule above describes. Without this entry the
+# checker REJECTED 17 HONEST rows on 2026-12-31 (the same failure it had on
+# 2026-12-24 and 2026-12-28, which this file patched the same way).
+# DERIVED FROM THE DATA by this file's own two-symbol rule (a date counts as a
+# closure only if BOTH liquid names missed it) - Yahoo carries NO 2026-12-31
+# daily bar for:
+#   sweden      VOLV-B.ST, ERIC-B.ST, KABE-B.ST
+#   norway      EQNR.OL, ENDUR.OL, NEL.OL
+#   poland      PKO.WA, CDR.WA, MRB.WA
+#   germany     SAP.DE, SIE.DE, CHG.DE
+#   italy       ENEL.MI, ISP.MI, BFG.MI
+#   finland     NOKIA.HE, SAMPO.HE, FORTUM.HE
+#   switzerland NESN.SW, NOVN.SW, UBSG.SW, ZURN.SW
+#   denmark     MAERSK-B.CO, NOVO-B.CO, CARL-B.CO
+#   austria     VOE.VI, RBI.VI, OMV.VI, ANDR.VI
+# Control group - these DID trade on 2026-12-31, so they are NOT closed and must
+# not be listed: uk IMB.L, BP.L, HSBA.L; france RF.PA, SOI.PA, ABVX.PA;
+# netherlands ASML.AS, INGA.AS; belgium ABI.BR, KBC.BR; spain SAN.MC, IBE.MC,
+# TEF.MC; greece MOH.AT, TITC.AT. The LSE and Euronext Paris carry a
+# 2026-12-31 bar, which proves the data path itself was live.
+# This entry TIGHTENS the gate as well: a row claiming session 2026-12-31 on
+# one of these nine venues now fails the "closed that day" rule.
+# NO FUTURE DATE IS ADDED - a closure may only be listed once it has been
+# observed, and 2026-12-31 is observed (2027-01-01 is not and is absent).
+#
+# VENUE_CALENDAR_PATCH: year-end-2026-12-31
+#
 VENUE_HOLIDAYS = {
     "uk": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31", "2026-12-28"},
-    "germany": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24"},
+    "germany": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24", "2026-12-31"},
     "france": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "netherlands": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "belgium": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "portugal": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
     "ireland": {},
-    "italy": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24"},
-    "switzerland": {"2026-01-01", "2026-01-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24"},
+    "italy": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-12-24", "2026-12-31"},
+    "switzerland": {"2026-01-01", "2026-01-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24", "2026-12-31"},
     "spain": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01"},
-    "sweden": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19", "2026-12-24"},
-    "norway": {"2026-01-01", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24"},
-    "denmark": {"2026-01-01", "2026-03-23", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-14", "2026-05-15", "2026-05-25", "2026-06-05", "2026-12-24"},
-    "finland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19"},
-    "poland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-06-04", "2026-11-11", "2026-12-24"},
-    "austria": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-10-26"},
+    "sweden": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19", "2026-12-24", "2026-12-31"},
+    "norway": {"2026-01-01", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-05-25", "2026-12-24", "2026-12-31"},
+    "denmark": {"2026-01-01", "2026-03-23", "2026-04-02", "2026-04-03", "2026-04-06", "2026-05-14", "2026-05-15", "2026-05-25", "2026-06-05", "2026-12-24", "2026-12-31"},
+    "finland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-05-14", "2026-06-19", "2026-12-31"},
+    "poland": {"2026-01-01", "2026-01-06", "2026-04-03", "2026-04-06", "2026-05-01", "2026-06-04", "2026-11-11", "2026-12-24", "2026-12-31"},
+    "austria": {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-01", "2026-10-26", "2026-12-31"},
     "greece": {"2026-12-24"},
 # The APAC calendars are PUBLISHED for reference only: the APAC bar labels do not
 # share the EU convention (the label shift is unverified per venue), so they never
