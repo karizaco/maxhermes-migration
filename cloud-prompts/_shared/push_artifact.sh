@@ -533,6 +533,12 @@ write_run_record() {
   WC_NAME=""; WC_NN=""; WC_FIRE_DATE=""; WC_FIRE_HM=""; WC_SCHED_MS=""; WC_STALL_MIN=""
   WC_RUN_STATUS=""; WC_SESSION_CLOSE=""; WC_EARLY_CLOSE=""; WC_REPLAY=""
   _st="${WINDOW_CHECK_STATE_FILE:-$REPO_DIR/.window_check.env}"
+  # The ROUTINE-SCOPED copy first. The shared state file is one file in a shared sandbox, so a
+  # concurrent routine's window check overwrites it (measured 2026-12-31: cron #17b's window
+  # check landed between cron #16's window check and its push, and #16's run record came out
+  # with a null fire_date, a null scheduled_at_et and a null delivery lag). The shared file is
+  # still read as a fallback, and the NN check below still refuses a foreign state.
+  if [ -n "$NN" ] && [ -f "${_st}.${NN}" ]; then _st="${_st}.${NN}"; fi
   if [ -f "$_st" ]; then
     # Known keys only - never `eval` a file another process wrote.
     while IFS='=' read -r _k _v; do

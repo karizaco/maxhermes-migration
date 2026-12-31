@@ -632,7 +632,13 @@ def window_state():
     matter, so it reads the same file the push helper reads. If the file is absent the run
     simply does not claim to know.
     """
-    path = os.environ.get("WINDOW_CHECK_STATE_FILE", "/workspace/.window_check.env")
+    base = os.environ.get("WINDOW_CHECK_STATE_FILE", "/workspace/.window_check.env")
+    # The ROUTINE-SCOPED copy first: the shared file is one file in a shared sandbox, so a
+    # concurrent routine's window check overwrites it (measured 2026-12-31) and this fire
+    # then loses its own run_status / session_close_et.
+    path = base + ".16"
+    if not os.path.exists(path):
+        path = base
     out = {}
     try:
         with open(path, encoding="utf-8") as fh:
@@ -643,9 +649,17 @@ def window_state():
                 k, v = line.split("=", 1)
                 k = k.strip()
                 if k in ("WC_RUN_STATUS", "WC_SESSION_CLOSE", "WC_EARLY_CLOSE", "WC_STALL_MIN",
-                         "WC_REPLAY", "WC_FIRE_DATE"):
+                         "WC_REPLAY", "WC_FIRE_DATE", "WC_NAME"):
                     out[k] = v.strip().strip('"')
     except OSError:
+        return {}
+    # The state file is ONE FILE IN A SHARED SANDBOX, and a concurrent routine OVERWRITES it:
+    # measured 2026-12-31, this engine ran while cron #17b's window check had just written
+    # WC_NAME=us_stocks_in_play_settled over the top of ours. The values happened to agree
+    # that day, but a routine with an EARLY CLOSE would have published another routine's
+    # session_close_et. So the state is only used when it names THIS routine.
+    name = (out.get("WC_NAME") or "").lower()
+    if name and "options" not in name:
         return {}
     return out
 

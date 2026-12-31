@@ -416,4 +416,26 @@ fi
   echo "WC_EARLY_CLOSE=$EARLY"
   echo "WC_REPLAY=$(printf '%s' "$REPLAY" | cut -c1-3)"
 } > "$STATE_FILE" 2>/dev/null || true
+
+# A ROUTINE-SCOPED COPY, so a concurrent routine cannot erase this fire's state.
+# The state file above is ONE FILE IN A SHARED SANDBOX: measured 2026-12-31, cron #17b's
+# window check overwrote cron #16's state between #16's window check and #16's push, so
+# #16's artifact lost its own run_status / session_close_et and the run record came out
+# with a null fire_date, a null scheduled_at_et and a null delivery lag. The shared file is
+# still written (every existing reader expects it); this is an ADDITIONAL copy that only the
+# routine that wrote it reads.
+if [ -n "$NN" ]; then
+  { echo "WC_VERSION=3"
+    echo "WC_NAME=$NAME"
+    echo "WC_NN=$NN"
+    echo "WC_FIRE_DATE=$FIRE_DATE"
+    echo "WC_FIRE_HM=$FIRE_HM"
+    echo "WC_SCHED_MS=${SCHED_MS:-}"
+    echo "WC_STALL_MIN=$STALL_MIN"
+    echo "WC_RUN_STATUS=$RUN_STATUS"
+    echo "WC_SESSION_CLOSE=$SESSION_CLOSE"
+    echo "WC_EARLY_CLOSE=$EARLY"
+    echo "WC_REPLAY=$(printf '%s' "$REPLAY" | cut -c1-3)"
+  } > "${STATE_FILE}.${NN}" 2>/dev/null || true
+fi
 exit 0
