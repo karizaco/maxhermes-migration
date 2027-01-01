@@ -97,6 +97,8 @@ TASKS = {
     # Added 2027-01-01: cron #93 (the end-of-day digest) is live on the scheduler.
     # A routine with no row here is a routine the deploy harness cannot reach.
     "93-daily-desk-digest.md":                 ("480159086751903", "20 23 * * 1-5"),
+    # Added 2027-01-01: cron #94, the weekly cost board.
+    "94-weekly-cost-board.md":                 ("480246127968484", "0 6 * * 1"),
 }
 
 

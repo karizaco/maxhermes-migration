@@ -14,6 +14,7 @@ python3 tools/gen_roster.py --tasks tasks.json --repo ./outputs-clone --out .
 | 01-weekly-mcp-health-check | 02:00 | Sun | 14002 | `mcp-health/YYYY-Wnn.md` | 2026-12-27 | 5d | no |
 | 19-earnings-reminder-daily | 03:30 | Mon-Fri | 13835 | `earnings/{date}-reminders.md` | 2026-12-31 | 1d | no |
 | 91-schedule-drift-guard | 04:05 | every day | 14002 | `` | — | — | ? |
+| 94-weekly-cost-board | 06:00 | Mon | 14002 | `cost/{week}.md` | — | — | ? |
 | 02-asia-pre-market-reactions | 06:30 | Mon-Fri | 10645 | `asia-pre-market/{date}.md` | 2026-12-31 | 1d | no |
 | 90-delivery-auditor | 07:00 | every day | 14002 | `_audit/status.json (audit/status branch)` | — | — | ? |
 | 15-earnings-reaction-scanner | 08:00 | Mon-Fri | 13835 | `earnings/{date}-reactions.md` | 2026-12-31 | 1d | no |
@@ -40,15 +41,16 @@ python3 tools/gen_roster.py --tasks tasks.json --repo ./outputs-clone --out .
 | 16-unusual-options-flow-daily | 16:35 | Mon-Fri | 13832 | `options-flow/{date}.md` | 2026-12-31 | 1d | no |
 | 17b-us-stocks-in-play-settlement | 17:10 | Mon-Fri | 13832 | `us-stocks-in-play/{date}-settled.md` | 2026-12-31 | 1d | no |
 | 22-weekly-market-recap-preview | 17:47 | Sun | 10636 | `weekly/{date}-preview.md` | 2026-12-27 | 5d | no |
-| 09-stock-screener-daily-sweep-18:30 | 18:30 | Mon-Fri | 10635 | `daily-screens/{date}/daily-sweep.md` | 2026-12-30 | 2d | no |
+| 09-stock-screener-daily-sweep-18:30 | 18:30 | Mon-Fri | 10635 | `daily-screens/{date}/daily-sweep.md` | 2026-12-31 | 1d | no |
 | 23-agentic-post-market-brief | 22:30 | Mon-Fri | 10638 | `daily-briefs/{date}-post-market.md` | 2026-12-30 | 2d | no |
 | 93-daily-desk-digest | 23:20 | Mon-Fri | 10638 | `daily-digest/{date}.md` | — | — | ? |
 
 ## Health summary
 
-- **32 routines** tracked; all owner `Mavis`, all `America/New_York`.
-- **1 routine(s) have not fired yet under their current schedule** — expected, NOT a finding:
+- **33 routines** tracked; all owner `Mavis`, all `America/New_York`.
+- **2 routine(s) have not fired yet under their current schedule** — expected, NOT a finding:
   - `93-daily-desk-digest` — first fire 2027-01-01
+  - `94-weekly-cost-board` — first fire 2027-01-04
 - **No routine is outside its delivery tolerance.**
 
 ## Known repository hazards

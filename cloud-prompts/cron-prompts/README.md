@@ -1,6 +1,6 @@
 # Cloud Mavis Cron Prompts — index and operating notes
 
-**31 routines** (29 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
+**32 routines** (30 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
 all `session.mode=new`. Day-of-week lives in the **scheduler** expression, so weekend fires cost
 nothing — no agent invocation is spent discovering it is a weekend.
 
@@ -25,6 +25,7 @@ nothing — no agent invocation is spent discovering it is a weekend.
 | 01 | weekly-mcp-health-check | `0 2 * * 0` | Sun | 14002 | `mcp-health/ledger.md` + `mcp-health/YYYY-Wnn.md` |
 | 19 | earnings-reminder-daily | `30 3 * * 1-5` | Mon-Fri | 13835 | `earnings/{date}-reminders.md` |
 | 91 | schedule-drift-guard | `5 4 * * *` | every day | 14002 | none (writes no artifact) |
+| 94 | weekly-cost-board | `0 6 * * 1` | Mon | 14002 | `cost/{week}.md` |
 | 02 | asia-pre-market-reactions | `30 6 * * 1-5` | Mon-Fri | 10645 | `asia-pre-market/{date}.md` |
 | 90 | delivery-auditor | `0 7 * * *` | every day | 14002 | `_audit/status.json` (audit/status branch) |
 | 15 | earnings-reaction-scanner | `0 8 * * 1-5` | Mon-Fri | 13835 | `earnings/{date}-reactions.md` |

@@ -156,8 +156,8 @@
    "enabled": true,
    "session_mode": "new",
    "artifact": "daily-screens/{date}/daily-sweep.md",
-   "last_delivered": "2026-12-30",
-   "age_days": 2,
+   "last_delivered": "2026-12-31",
+   "age_days": 1,
    "tolerance_days": 5,
    "stale": false,
    "not_yet_fired": false,
@@ -576,6 +576,24 @@
    "stale": null,
    "not_yet_fired": true,
    "first_fire": "2027-01-01"
+  },
+  {
+   "task_id": "480246127968484",
+   "routine": "94-weekly-cost-board",
+   "schedule": "0 6 * * 1",
+   "fire_et": "06:00",
+   "fires": "Mon",
+   "tz": "America/New_York",
+   "project": "14002",
+   "enabled": true,
+   "session_mode": "new",
+   "artifact": "cost/{week}.md",
+   "last_delivered": null,
+   "age_days": null,
+   "tolerance_days": 5,
+   "stale": null,
+   "not_yet_fired": true,
+   "first_fire": "2027-01-04"
   }
  ]
 }
