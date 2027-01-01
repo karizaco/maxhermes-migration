@@ -141,30 +141,134 @@ def cap_bullets(secs, max_bullets):
     return new
 
 
-def rebuild_from_artifact(artifact_path, artifact, nn):
-    """A minimal, honest reply built only from the artifact - used when the composed
-    reply is unusable (XML leak). The work is already done, so the chat still gets a
-    usable message instead of silence."""
+def _artifact_opener(artifact):
+    """The artifact's own lead paragraph after the scan line - the sentence the artifact
+    leads with. It is the opener the DELIVERY contract asks the reply for. A bullet is
+    used only when the artifact has no prose there."""
+    head, secs = split_sections(artifact)
+    para, bullets, seen_scan = [], [], False
+    for line in head:
+        s = line.strip()
+        if not s:
+            if para:
+                break
+            continue
+        if s.startswith("# "):
+            continue
+        if SCAN_LINE_RE.match(s) or SCAN_LOOSE_RE.match(s):
+            seen_scan = True
+            continue
+        if not seen_scan:
+            continue
+        if s.startswith(("-", "*")):
+            bullets.append(s)
+        elif not bullets:
+            para.append(s)
+        else:
+            break
+    if not para and not bullets:
+        for line in head:
+            s = line.strip()
+            if s and not s.startswith(("# ", "---")) and not re.match(r"^[a-z_]+:", s):
+                para.append(s)
+                break
+    text = " ".join(para) if para else " ".join(bullets[:2])
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > 420:
+        cut = text[:420].rsplit(" ", 1)[0]
+        text = cut + "..."
+    return text
+
+SKIP_HEADINGS = ("method", "source health", "caveat", "file", "appendix", "how to read",
+                 "full detail", "reference", "companion", "contract", "scope", "note")
+
+
+def _artifact_bullets(artifact, want, limit):
+    """The bullets of the first section whose heading CONTAINS the wanted word.
+
+    The artifacts do not all use a Signal heading - the fleet writes TL;DR, Bottom line,
+    Worth your attention and a dozen others - so when the wanted section is not there,
+    take the first bullets of the first CONTENT section, skipping the ones that are about
+    method, sources or files."""
+    _head, secs = split_sections(artifact)
+    for h, body in secs:
+        if want in h.lower():
+            out = []
+            for l in body:
+                s = l.strip()
+                if s.startswith(("-", "*")) or (s[:2].isdigit() and s[1:3] == ". "):
+                    out.append(s)
+                if len(out) >= limit:
+                    break
+            return out
+    out = []
+    for h, body in secs:
+        low = h.lower()
+        if any(k in low for k in SKIP_HEADINGS):
+            continue
+        for l in body:
+            s = l.strip()
+            if s.startswith(("-", "*")) or (s[:2].isdigit() and s[1:3] == ". "):
+                out.append(s)
+            if len(out) >= limit:
+                return out
+    return out
+
+def compose_from_artifact(artifact_path, artifact, nn):
+    """BUILD the reply from the artifact instead of composing it.
+
+    WHY (2027-01-01): the reply was the one thing in the fleet that no checker covered,
+    and the failures were visible - 11 of 20 replies did not open with the mandated scan
+    line, and four replies were raw tool-call XML. The artifact ALREADY carries everything
+    a reply needs: the scan line, the lead paragraph, the signal bullets, the source
+    health, the degraded count and the file path. So when the composed reply is unusable,
+    do not throw the work away and do not publish a stub: build the reply FROM the
+    artifact, which is the one thing that is already verified.
+
+    What it cannot invent: the push status (the push happens after this script runs) and
+    the delivery latency. Those are named as 'see the run record' rather than guessed."""
     fm = front_matter(artifact)
     scan = artifact_scan_line(artifact) or (
-        "**OK · %s · reply rebuilt from the artifact**" % (nn or "routine"))
+        "**OK · %s · reply built from the artifact**" % (nn or "routine"))
     degraded = fm.get("degraded_sources", "")
-    out = [scan, "",
-           "The reply for this run was rebuilt from the artifact: the composed message was "
-           "not deliverable, but the artifact itself is written and verified.", "",
-           "### Signal",
-           "- See `%s` - the full signal list, tables and caveats." % artifact_path, "",
-           "### Method & caveats",
-           "- Source health is in the artifact's front matter"
-           + (" (degraded_sources: %s)." % degraded if degraded else " (no degraded sources)."),
-           "",
-           "### Files",
-           "- `%s`" % artifact_path, "",
-           "### Push / errors",
-           "- push: see the run record",
-           "- errors: %s" % (degraded if degraded else "0"),
-           "- reply: rebuilt from the artifact"]
+    opener = _artifact_opener(artifact)
+    signal = _artifact_bullets(artifact, "signal", 8)
+    health = _artifact_bullets(artifact, "source health", 3) or \
+        _artifact_bullets(artifact, "method", 3) or _artifact_bullets(artifact, "caveat", 3)
+
+    out = [scan, ""]
+    if opener:
+        out.append(opener)
+        out.append("")
+    out.append("### Signal")
+    if signal:
+        out.extend(signal)
+    else:
+        out.append("- the signal list is in the artifact below")
+    out.append("")
+    out.append("### Method & caveats")
+    if health:
+        out.extend(health)
+    else:
+        out.append("- source health is in the artifact's own front matter"
+                   + (" (degraded_sources: %s)." % degraded if degraded
+                      else " (no degraded sources)."))
+    out.append("")
+    out.append("### Files")
+    out.append("- `%s`" % artifact_path)
+    out.append("")
+    out.append("### Push / errors")
+    out.append("- push: see the run record")
+    out.append("- errors: %s" % (degraded if degraded else "0"))
+    out.append("- reply: built from the artifact")
     return "\n".join(out)
+
+
+def rebuild_from_artifact(artifact_path, artifact, nn):
+    """A reply built only from the artifact - used when the composed reply is unusable
+    (XML leak). The work is already done, so the chat still gets a usable message
+    instead of silence."""
+    return compose_from_artifact(artifact_path, artifact, nn)
 
 
 def trim_to_cap(text, max_chars, artifact_path):
@@ -199,7 +303,7 @@ def trim_to_cap(text, max_chars, artifact_path):
             fixed.append((h, body))
             continue
         kept_lines, used = [], 0
-        for l in body.splitlines():
+        for l in body:
             if l.strip() and used + len(l) > budget:
                 kept_lines.append("- ... trimmed - the rest is in the artifact")
                 break

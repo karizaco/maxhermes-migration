@@ -744,9 +744,14 @@ is in `cloud-prompts/cron-prompts/README.md`.
 
    The script prints `OK`, `REPAIRED: <what it fixed>` or `FAILED: <why>`. Then **post the
    contents of `/workspace/_reply.md` exactly as the script left it**: if it says REPAIRED, the
-   file has been rewritten in place and you post the rewritten text, not the one you composed. If
-   it says FAILED, post one line instead:
-   `**FAILED · {subject} · the reply could not be built - read the artifact**`.
+   file has been rewritten in place and you post the rewritten text, not the one you composed.
+
+   **When the composed reply is unusable - tool-call XML, or nothing at all - the script BUILDS the
+   reply from the artifact** instead of publishing a stub: the artifact's own scan line, its lead
+   paragraph, its signal bullets, its source health and its degraded count. That is the point of
+   the artifact being the source of truth: the names and numbers in the chat come from the file
+   that was verified, never from a message that was typed. If it says FAILED, post one line
+   instead: `**FAILED · {subject} · the reply could not be built - read the artifact**`.
 
    What it enforces: no tool-call XML; the first line is the artifact's own scan line; no
    narrated preamble; the four required sections; `errors: n` equals the artifact's
