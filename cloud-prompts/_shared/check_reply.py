@@ -167,6 +167,48 @@ def rebuild_from_artifact(artifact_path, artifact, nn):
     return "\n".join(out)
 
 
+def trim_to_cap(text, max_chars, artifact_path):
+    """Shorten a reply WITHOUT losing the two things a reader must have: the Signal names
+    and the Push/errors lines.
+
+    The order is: drop the middle sections (Method, Files) into one pointer, then cut the
+    Signal bullets to fit, and never cut the Push/errors section. A trimmed reply that lost
+    its push line would report a delivery it never described - and the reply checker is
+    the one thing that must not introduce a new lie."""
+    head, secs = split_sections(text)
+    keep, others = [], []
+    for h, body in secs:
+        if "signal" in h.lower() or "push" in h.lower():
+            keep.append((h, body))
+        else:
+            others.append((h, body))
+    if others:
+        keep.append(("### Method & caveats",
+                     ["- the method, the files and the caveats are in the artifact: `%s`"
+                      % (artifact_path or "the artifact")]))
+    text = render(head, keep)
+    if len(text) <= max_chars:
+        return text
+
+    out_head, out_secs = split_sections(text)
+    push = [(h, b) for h, b in out_secs if "push" in h.lower()]
+    budget = max_chars - len(render(out_head, push))
+    fixed = []
+    for h, body in out_secs:
+        if "push" in h.lower():
+            fixed.append((h, body))
+            continue
+        kept_lines, used = [], 0
+        for l in body.splitlines():
+            if l.strip() and used + len(l) > budget:
+                kept_lines.append("- ... trimmed - the rest is in the artifact")
+                break
+            kept_lines.append(l)
+            used += len(l) + 1
+        fixed.append((h, kept_lines))
+    return render(out_head, fixed)
+
+
 def check(reply, artifact, artifact_path, is_exception, max_chars, max_bullets, nn):
     """-> (text, reasons, status) with status in OK / REPAIRED / FAILED"""
     reasons = []
@@ -268,14 +310,21 @@ def check(reply, artifact, artifact_path, is_exception, max_chars, max_bullets, 
     text = render(head, capped)
     if max_chars and len(text) > max_chars:
         reasons.append("reply trimmed to the %d-char ceiling" % max_chars)
-        lines = text.splitlines()
-        cut = []
-        for l in lines:
-            if sum(len(x) + 1 for x in cut) + len(l) > max_chars:
+        text = trim_to_cap(text, max_chars, artifact_path)
+
+    # --- the repair is VISIBLE: the reader and the weekly cost board both see it ----
+    if reasons:
+        note = "- reply: repaired (%s)" % "; ".join(reasons)
+        head, secs = split_sections(text)
+        put = False
+        for i, (h, body) in enumerate(secs):
+            if h.lower().startswith("### push"):
+                secs[i] = (h, [note] + list(body))
+                put = True
                 break
-            cut.append(l)
-        text = "\n".join(cut).rstrip()
-        text += "\n\n_(trimmed to the reply ceiling - full detail in `%s`)_" % (artifact_path or "the artifact")
+        if not put:
+            secs.append(("### Push / errors", [note]))
+        text = render(head, secs)
 
     return text, reasons, ("REPAIRED" if reasons else "OK")
 
