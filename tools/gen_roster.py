@@ -77,7 +77,7 @@ NO_ARTIFACT = {"91-schedule-drift-guard"}
 # 7 days and the audit runs daily, so its age oscillates 0..6 and 7 can never false-positive;
 # 9 delayed every weekly finding by 3 days, which is how #14's missed Sunday stayed invisible.
 TOLERANCE = {"01-weekly-mcp-health-check":7, "13-macro-calendar-midweek":7,
-              "14-macro-calendar-week-ahead":7, "22-weekly-market-recap-preview":7,
+              "14-macro-calendar-week-ahead":7, "22-weekly-market-recap-preview":7, "94-weekly-cost-board":7,
               "06-stock-screener-pattern-study-backlog":7}
 # A routine whose CURRENT schedule has not reached its first fire yet is EXPECTED to be
 # absent — it has never had a scheduled chance to run. Reporting it as stale is a false

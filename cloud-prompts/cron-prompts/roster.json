@@ -590,7 +590,7 @@
    "artifact": "cost/{week}.md",
    "last_delivered": null,
    "age_days": null,
-   "tolerance_days": 5,
+   "tolerance_days": 7,
    "stale": null,
    "not_yet_fired": true,
    "first_fire": "2027-01-04"
