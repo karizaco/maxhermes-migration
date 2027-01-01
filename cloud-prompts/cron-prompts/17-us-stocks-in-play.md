@@ -11,9 +11,12 @@ to, so the conversation list stays scannable.
 
 1. Resolve the FIRE INSTANT first — it gives both the date and the slot (see `## SLOT`).
    `session_get` → `session.created_at` (epoch ms) → convert to US/Eastern.
-2. Build the title: `[<DD-MM>] 17-us-stocks-in-play-<slot>`. The **slot is part of the title** —
-   this task fires twice a day, and two conversations with the same title are indistinguishable.
-   Example: `[31-10] 17-us-stocks-in-play-preclose`, `[31-10] 17-us-stocks-in-play-open`.
+2. Build the title: `[<DD-MM>] <HH:MM> · 17-us-stocks-in-play-<slot>`. The **slot is part of the
+   title** — this task fires twice a day, and two conversations with the same title are
+   indistinguishable. The time is the SLOT's fire time in ET: `09:50` for the `open` slot,
+   `15:50` for the `preclose` slot; it is part of the title so the conversation list sorts by
+   the clock, not by routine number.
+   Example: `[31-10] 15:50 · 17-us-stocks-in-play-preclose`, `[31-10] 09:50 · 17-us-stocks-in-play-open`.
 3. Set it with one call: `mcp_invoke` with tool_name `session_update` and arguments
    `{"session_id": "me", "title": "<the title>"}`. `me` means THIS conversation.
    If `mcp_invoke` reports that the tool is unknown, call `tool_search` with the query

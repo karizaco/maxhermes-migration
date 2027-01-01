@@ -10,7 +10,9 @@ earlier run's conversation. Set the title before anything else: follow the
 `## CONVERSATION TITLE` block in `cloud-prompts/_shared/PROMPT-BLOCKS.md` and the
 `## Scheduled-run conversation title` block in the skill spec (the skill is the backstop if the
 shared fetch fails). In short: resolve the date in US/Eastern, build
-`[<DD-MM>] 25-ntrt-gap-brief-daily`, and set it with ONE `session_update` call on `me`.
+`[<DD-MM>] 08:45 · 25-ntrt-gap-brief-daily` — the time is THIS routine's scheduled fire time in
+ET (08:45) and it is part of the title so the conversation list sorts by the clock, not by
+routine number — and set it with ONE `session_update` call on `me`.
 This step must never block, delay, or fail the artifact.
 
 ## SCHEDULE

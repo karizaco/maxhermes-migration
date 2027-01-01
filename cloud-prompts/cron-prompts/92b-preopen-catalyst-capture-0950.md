@@ -86,7 +86,9 @@ earlier run's conversation. Give this conversation a title that says which day t
 to, so the conversation list stays scannable.
 
 1. Resolve today's date in US/Eastern: `TZ=America/New_York date +%d-%m` (day-month, no year).
-2. Build the title: `[<DD-MM>] 92b-preopen-catalyst-capture-0950` — substitute the date you just resolved.
+2. Build the title: `[<DD-MM>] 09:50 · 92b-preopen-catalyst-capture-0950` — substitute the date you just resolved.
+   The time is THIS routine's scheduled fire time in ET (09:50); it is part of the title so the conversation list sorts by the clock, not by routine number.
+
 3. Set it with one call: `mcp_invoke` with tool_name `session_update` and arguments
    `{"session_id": "me", "title": "<the title>"}`. `me` means THIS conversation.
    If `mcp_invoke` reports that the tool is unknown, call `tool_search` with the query

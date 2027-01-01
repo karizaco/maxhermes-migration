@@ -25,7 +25,9 @@ Every scheduled run gets its own conversation. Give this one a title that says w
 belongs to:
 
 1. Resolve today's date in US/Eastern: `TZ=America/New_York date +%d-%m` (day-month, no year).
-2. Build the title: `[<DD-MM>] 15b-earnings-reaction-settlement`.
+2. Build the title: `[<DD-MM>] 12:15 · 15b-earnings-reaction-settlement`.
+   The time is THIS routine's scheduled fire time in ET (12:15); it is part of the title so the conversation list sorts by the clock, not by routine number.
+
 3. Set it with one call: `mcp_invoke` with tool_name `session_update` and arguments
    `{"session_id": "me", "title": "<the title>"}`.
 4. If the title cannot be set for any reason, carry on. This step must never block the artifact.

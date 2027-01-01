@@ -939,8 +939,8 @@ measurement and the claim come from the SAME snapshot of `origin/main`, so the c
 Both of these come from data you already have — the session list and the session's own
 messages — and both turn "MISSING" into a diagnosis:
 
-- **THE TITLE.** Every fleet routine titles its session `[<DD-MM>] NN-<name>` as its FIRST
-  action. A session titled **`[cron] <file>.md`** is the platform's FALLBACK name: the routine
+- **THE TITLE.** Every fleet routine titles its session `[<DD-MM>] HH:MM · NN-<name>` as its
+  FIRST action. A session titled **`[cron] <file>.md`** is the platform's FALLBACK name: the routine
   never executed its first step. Measured 2026-11-11: 11 of 12 routine sessions carried the
   fleet title and the one that did not was the fire that died with zero tokens.
 - **THE TOKEN COUNT.** `usage.total_tokens == 0` on the failing turn means the model call never

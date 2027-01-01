@@ -9,7 +9,9 @@ Every scheduled run gets its own conversation — one conversation per fire. Giv
 title that says which day this run belongs to, so the conversation list stays scannable.
 
 1. Resolve today's date in US/Eastern: `TZ=America/New_York date +%d-%m` (day-month, no year).
-2. Build the title: `[<DD-MM>] 01-weekly-mcp-health-check`.
+2. Build the title: `[<DD-MM>] 02:00 · 01-weekly-mcp-health-check`.
+   The time is THIS routine's scheduled fire time in ET (02:00); it is part of the title so the conversation list sorts by the clock, not by routine number.
+
 3. Set it with one call: `mcp_invoke` with tool_name `session_update` and arguments
    `{"session_id": "me", "title": "<the title>"}`. `me` means THIS conversation.
    If `mcp_invoke` reports that the tool is unknown, call `tool_search` with the query
