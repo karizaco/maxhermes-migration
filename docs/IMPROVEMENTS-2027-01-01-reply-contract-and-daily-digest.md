@@ -144,3 +144,38 @@ Pre-open 06:30–10:00 = 52% of the spend; close 14:00–17:30 = 40%.
 - **The pack idea (one conversation per phase) was not adopted**: it needs script-first, and the
   shared pull layer (prior close / ADV / cap / catalyst text) must be separated from the live tape
   (price / volume / gap) before a 08:30 snapshot can feed a 09:50 board.
+---
+
+## 6. Second batch (same day) — the clock in the title, and #26b's scan line
+
+**The conversation title now carries the fire time:** `[<DD-MM>] HH:MM · <NN>-<routine name>`
+(e.g. `[31-12] 08:30 · 26-agentic-pre-market-brief`). The date stays first — the scan
+convention, and the auditor's "did this fire ever start?" signal still works because the
+platform's fallback title is still `[cron] <file>.md` — and the time next, so the conversation
+list sorts by the clock instead of by routine number.
+
+- 31 prompts edited (the time written literally into each, so the model never converts a cron
+expression; #17 carries both slot times 09:50 / 15:50; #25, which follows the shared block,
+gets its own 08:45), plus the shared `PROMPT-BLOCKS.md` CONVERSATION TITLE block and the
+auditor's procedure line.
+- all 31 re-deployed with `cron_update` and SHA-256-verified byte-identical to the repo;
+`schedule_drift=0`, `prompt drift: 0`, `spec_findings=0`.
+
+**#26b's refresh artifact now has the scan line** (it was the one artifact in the fleet without
+one, so its reply could not copy it and `check_reply.py` had nothing to compare against):
+
+- `tools/premarket_refresh_build.py` v10 publishes `degraded_sources` in the front matter — a
+platform stall over 5 min, a missing 08:30 baseline, a truncated band, a branch that disagrees
+with the gate — `status: ok|degraded`, and the scan line as the first line after the H1.
+- `tools/check_premarket_refresh.py` v6 requires the scan line, its agreement with the front
+matter, and exactly two separators. The golden fixture gained 4 mutations; 35/35 caught, and
+the builder suite is 51/51.
+- `premarket-refresh.md`: the pinned skeleton carries the H1 (it had omitted it), the
+`degraded_sources` key and the scan line; the fetch markers bump to checker v6 / builder v10;
+the reply rule `errors: n == degraded_sources: n`.
+
+**Open defect found while testing the no-baseline path:** with the 08:30 baseline absent, the
+builder can emit a setup whose Driver is not an anchored class, and the checker's
+`BL-L1-ANCHORED` rule then rejects the artifact (`checker rc=1`), so a no-baseline run cannot
+push. The builder and the checker disagree about rung 2 on that path. Pre-existing (it predates
+the scan-line work) and not fixed here.
