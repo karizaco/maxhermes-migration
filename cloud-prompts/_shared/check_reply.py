@@ -37,6 +37,7 @@ import sys
 import time
 
 SCAN_LINE_RE = re.compile(r"^\*\*(OK|DEGRADED \d+|SKIPPED|FAILED) · .+? · .+?\*\*$")
+SCAN_LOOSE_RE = re.compile(r"^\*\*(OK|DEGRADED\s+\d+|SKIPPED|FAILED)\b")
 XML_MARKERS = ("<invoke", "]<]", "minimax[>", "</tool_call", "<function_calls",
                '"tool_call_id"', "<|im_start|>", "<|im_end|>", "</antml")
 PREAMBLE_RE = re.compile(
@@ -207,11 +208,11 @@ def check(reply, artifact, artifact_path, is_exception, max_chars, max_bullets, 
             rest = lines[first_idx + 1:]
             while rest and (not rest[0].strip() or rest[0].strip() == "---"):
                 rest.pop(0)
-            seen_scan = False
             cleaned = []
             for l in rest:
-                if SCAN_LINE_RE.match(l.strip()):
-                    # the canonical line is already at the top - drop every other copy
+                if SCAN_LOOSE_RE.match(l.strip()):
+                    # the canonical line is already at the top - drop every other copy,
+                    # including one written with a different separator (" - " for " · ")
                     continue
                 cleaned.append(l)
             text = "\n".join([canonical] + cleaned)
