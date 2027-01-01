@@ -93,7 +93,7 @@ The old `[ -s file ] || curl` loop was **dead**: the first successful download s
 so the fallback URL was never reached and a file already on disk was never refreshed.
 
 ```bash
-for F in push_artifact.sh verify_delivery.sh skip_marker.sh; do
+for F in push_artifact.sh verify_delivery.sh skip_marker.sh check_reply.py; do
   D=/workspace/$F
   for U in \
     "https://api.github.com/repos/karizaco/maxhermes-migration/contents/cloud-prompts/_shared/$F?ref=main" \
@@ -670,6 +670,14 @@ is in `cloud-prompts/cron-prompts/README.md`.
 
    This line is added in front of items 1-5. Those items remain required. Do not abort, skip the artifact, skip the push, or change the skill procedure because of this line. If you cannot name the subject, write `none` and continue. One new conversation per fire. Do not open or append to an earlier conversation. The five machine-read exceptions above keep their own reply body; this item does not rewrite them.
 
+   **Copy it - do not re-type it.** The artifact already renders this line as the first line after
+   its H1 title. The reply's first line MUST be that same line, character for character. One
+   status, said the same way in both places: that is the whole point of the line, and it is what
+   stops a reply from claiming `OK` while the artifact says `DEGRADED 3`.
+
+   **Nothing comes before it.** No "run complete", no "all checks green", no "here's the
+   delivery" - not even on its own line. The scan line is the first thing the reader sees.
+
 1. **Prose opener** — 2-4 sentences: the headline finding of the run, then the caveat that most
    changes how it should be read. Complete sentences; no label lists, no clipped fragments.
 2. **`### Signal`** — tiered bullets, ONE ticker per line, each line a short clause naming the
@@ -713,6 +721,39 @@ is in `cloud-prompts/cron-prompts/README.md`.
    ended on — e.g. `42212: Token Plan usage limit reached … (2056)`. If there is no
    recorded error, say `stalled: the fire was blocked <n> min before its first tool
    call (no error recorded)`.
+
+6. **The reply check - run it before you send.** The ARTIFACT contract is checked by the
+   routine's own checker; the REPLY was not checked at all, and on 2026-12-31 four of the day's
+   replies were model tool-call XML instead of a reply - one of them (cron #23) meant the day's
+   post-market brief was never published at all. `check_reply.py` closes that gap in about a
+   millisecond, with no model call and no network:
+
+   ```bash
+   # after the push, once the reply text is final:
+   #   1. write your final reply text to /workspace/_reply.md   (one write call)
+   #   2. run the checker
+   python3 /workspace/check_reply.py --reply /workspace/_reply.md \
+     --artifact /workspace/<the artifact you just wrote> --nn <NN>
+   ```
+
+   Add `--exception` for the machine-read routines (#01, #07, #90, #91, #92a, #92b and
+   archive-flip-monitor): they keep their own reply shape and only the XML check applies to them.
+
+   The script prints `OK`, `REPAIRED: <what it fixed>` or `FAILED: <why>`. Then **post the
+   contents of `/workspace/_reply.md` exactly as the script left it**: if it says REPAIRED, the
+   file has been rewritten in place and you post the rewritten text, not the one you composed. If
+   it says FAILED, post one line instead:
+   `**FAILED · {subject} · the reply could not be built - read the artifact**`.
+
+   What it enforces: no tool-call XML; the first line is the artifact's own scan line; no
+   narrated preamble; the four required sections; `errors: n` equals the artifact's
+   `degraded_sources: n`; at most 8 bullets per section and a 3,000-character ceiling with the
+   detail left in the artifact.
+
+**The chat reply is a summary, not the artifact.** Target **~1,200-1,800 characters**: the scan
+line, a two-sentence opener, at most 8 names in `### Signal`, two or three method bullets, the
+files, one push line. Everything else lives in the artifact and `### Files` points at it. A
+longer reply is not a better answer - it is the artifact pasted into the chat.
 
 **Formatting rules — the reply is rendered in a chat client, not read as a diff.**
 - Use a compact markdown **table** whenever there are 3+ comparable numeric rows (index
