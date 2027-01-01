@@ -83,6 +83,7 @@ def build_md(snapshot="09:22", date="2026-11-10", cron="26-agentic-pre-market-br
     L.append("snapshot_et: %s" % snapshot)
     L.append("source: TradingView america scanner")
     L.append("status: ok")
+    L.append("degraded_sources: 0")
     L.append("changes_since_morning: %d" % changes)
     L.append("up_3pct: %d" % up)
     L.append("down_3pct: %d" % down)
@@ -90,6 +91,8 @@ def build_md(snapshot="09:22", date="2026-11-10", cron="26-agentic-pre-market-br
     L.append("---")
     L.append("")
     L.append("# Pre-market refresh — %s" % date)
+    L.append("")
+    L.append("**OK · pre-market refresh · one pull at %s ET, before the open**" % snapshot)
     L.append("")
     L.append("## Bottom line")
     L.append("")
@@ -330,6 +333,17 @@ def main():
                    "Both screens were pulled."),
             md_mut(c, ",true\n", ",false\n", -1))),
         ("FM-KEYS", lambda t, c: (md_mut(t, "up_3pct: 19\n", ""), c)),
+        # The scan line (2027-01-01). The artifact opens with it and the reply COPIES it, so a
+        # missing or disagreeing line is a wrong message in the chat - and the front matter's
+        # degraded_sources count is the same number the reply's errors line must carry.
+        ("SCAN-LINE", lambda t, c: (
+            md_mut(t, "**OK · pre-market refresh · one pull at 09:22 ET, before the open**\n\n", ""), c)),
+        ("SCAN-LINE-AGREES", lambda t, c: (
+            md_mut(t, "**OK · pre-market refresh · one pull at 09:22 ET, before the open**",
+                   "**DEGRADED 2 · pre-market refresh · one pull at 09:22 ET, before the open**"), c)),
+        ("FM-DEGRADED-SOURCES", lambda t, c: (md_mut(t, "degraded_sources: 0\n", ""), c)),
+        ("FM-STATUS-AGREES", lambda t, c: (
+            md_mut(t, "status: ok", "status: degraded"), c)),
         ("FM-CRON", lambda t, c: (md_mut(t, "cron: 26-agentic-pre-market-brief-refresh",
                                          "cron: 26b-agentic-pre-market-brief-refresh"), c)),
         ("BL-THREE-LINES", lambda t, c: (md_mut(

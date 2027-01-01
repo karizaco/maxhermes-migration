@@ -46,10 +46,16 @@ import sys
 # LIVE-SESSION-CONSISTENT (the GATE WINS: an artifact may not call the session not live
 # beside `market_open_at_pull: true`) and GAP-DIRECTION (a gap-DOWN name that moved toward
 # zero narrowed its decline, it did not "extend its gap").
-CONTRACT_VERSION = "premarket-refresh-v5"
+CONTRACT_VERSION = "premarket-refresh-v6"
+# v6 (2027-01-01) adds the SCAN-LINE rules: the artifact opens with the fleet's scan line, and
+# that line's state must agree with the front matter's `degraded_sources` count - which is the
+# same number the reply's `errors:` line carries. v5 is superseded and still named here so the
+# version marker in the procedure's fetch ladder keeps working.
+PREMARKET_REFRESH_V5 = "premarket-refresh-v5"
 
 # ---- the pinned front matter, in order (the spec's "The artifact skeleton — PINNED") ----
 REQUIRED_FM = ["date", "cron", "fire_time_et", "snapshot_et", "source", "status",
+               "degraded_sources",
                "changes_since_morning", "up_3pct", "down_3pct", "screen_complete"]
 OPTIONAL_FM = ["routine", "pull_late", "market_open_at_pull", "morning_brief",
                # 2026-12-27: the window check V3 labels (PROMPT-BLOCKS.md, RUN STATUS) - #26b is
@@ -247,7 +253,33 @@ def main():
           "FM-FIRE-TIME", "fire_time_et is %r" % fm.get("fire_time_et"))
     check(bool(re.match(r"^\d{2}:\d{2}$", fm.get("snapshot_et", ""))),
           "FM-SNAPSHOT", "snapshot_et is %r" % fm.get("snapshot_et"))
-    check(fm.get("status") == "ok", "FM-STATUS", "status is %r" % fm.get("status"))
+    # ---- the scan line and the degraded-source count (2027-01-01) ----
+    # The artifact must open with the fleet's scan line, and the line's state must agree with
+    # the front matter. The reply COPIES this line, so a wrong one here becomes a wrong reply.
+    ds = str(fm.get("degraded_sources", "")).strip()
+    n_deg = int(ds) if ds.isdigit() else -1
+    check(ds.isdigit(), "FM-DEGRADED-SOURCES", "degraded_sources is %r" % fm.get("degraded_sources"))
+    check(fm.get("status") in ("ok", "degraded"), "FM-STATUS", "status is %r" % fm.get("status"))
+    check((fm.get("status") == "ok") == (n_deg == 0), "FM-STATUS-AGREES",
+          "status %r with degraded_sources %r" % (fm.get("status"), ds))
+    _lines = text.splitlines()
+    _h1 = next((i for i, l in enumerate(_lines) if l.startswith("# ")), None)
+    _scan = ""
+    if _h1 is not None:
+        for _l in _lines[_h1 + 1:]:
+            if _l.strip():
+                _scan = _l.strip()
+                break
+    _m = re.match(r"^\*\*(OK|DEGRADED (\d+)) · ([^·]+) · ([^·]+)\*\*$", _scan)
+    check(bool(_m), "SCAN-LINE", "the first line after the H1 is not a scan line: %r" % _scan[:80])
+    if _m:
+        _state = _m.group(1)
+        _n = int(_m.group(2)) if _m.group(2) else 0
+        check((_state == "OK" and n_deg == 0) or (_state.startswith("DEGRADED") and _n == n_deg),
+              "SCAN-LINE-AGREES",
+              "scan line %r vs degraded_sources %r" % (_scan[:70], ds))
+        check(" · " in _scan and _scan.count(" · ") == 2, "SCAN-LINE-SEPARATORS",
+              "the scan line must carry exactly two separators")
     for k in ("changes_since_morning", "up_3pct", "down_3pct"):
         check(str(fm.get(k, "")).strip().lstrip("-").isdigit(), "FM-INT-%s" % k,
               "%s is %r" % (k, fm.get(k)))

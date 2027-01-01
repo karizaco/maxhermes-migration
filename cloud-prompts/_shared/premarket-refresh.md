@@ -109,7 +109,7 @@ fetch_helper cloud-prompts/_shared/brief26_pull.py /workspace/brief26_pull.py br
   || echo "brief26_pull.py UNAVAILABLE - fall back to the pull spec below"
 fetch_helper tools/session_state.py /workspace/session_state.py session-state-v3 \
   || echo "session_state.py UNAVAILABLE - judge the session state from the data by hand"
-fetch_helper tools/premarket_refresh_build.py /workspace/premarket_refresh_build.py premarket-refresh-build-v9 \
+fetch_helper tools/premarket_refresh_build.py /workspace/premarket_refresh_build.py premarket-refresh-build-v10 \
   || echo "premarket_refresh_build.py UNAVAILABLE - the artifact then has to be hand-written"
 ```
 
@@ -564,11 +564,16 @@ fire_time_et: <YYYY-MM-DD HH:MM>
 snapshot_et: <HH:MM>
 source: TradingView america scanner
 status: ok
+degraded_sources: <n>
 changes_since_morning: <n>
 up_3pct: <n>
 down_3pct: <n>
 screen_complete: true
 ---
+
+# Pre-market refresh - <Weekday> <YYYY-MM-DD>
+
+**{OK | DEGRADED n} · pre-market refresh · {caveat}**
 
 ## Bottom line
 ## What to watch at the open
@@ -746,13 +751,13 @@ for U in \
   # tried FIRST. (Marker v4 - the checker gained the table's-own-counts and the
   # thin-tape-cap clauses on 2026-11-20.)
   if [ -s "$S.tmp" ] && ! head -c 200 "$S.tmp" | grep -q '"message"' \
-     && grep -q 'premarket-refresh-v5' "$S.tmp" 2>/dev/null; then
+     && grep -q 'premarket-refresh-v6' "$S.tmp" 2>/dev/null; then
     mv -f "$S.tmp" "$S"; break
   fi
   rm -f "$S.tmp"
 done
-if [ ! -s "$S" ] || ! grep -q 'premarket-refresh-v5' "$S" 2>/dev/null; then
-  echo "check_premarket_refresh.py: UNAVAILABLE (no copy carrying premarket-refresh-v5)"
+if [ ! -s "$S" ] || ! grep -q 'premarket-refresh-v6' "$S" 2>/dev/null; then
+  echo "check_premarket_refresh.py: UNAVAILABLE (no copy carrying premarket-refresh-v6)"
   echo "no artifact; no push"
   exit 1
 fi
@@ -794,6 +799,12 @@ how many headline names carry an anchored catalyst; how many names moved since t
 brief; the
 three biggest changes; the name to watch at the open and the level; one line for push status;
 one line for `errors: <n>`.
+
+**`errors: <n>` MUST equal the artifact's `degraded_sources: <n>`** — one entry per input that
+degraded this artifact (a platform stall over 5 min, a missing 08:30 baseline, a truncated band,
+a branch that disagrees with the gate). The builder computed that count and published it; the
+reply copies the same number. `check_reply.py` (in the shared `## DELIVERY` block) enforces the
+equality, and the artifact's scan line carries the same state.
 
 **The push line carries the DELIVERY LATENCY, and a platform stall counts in `errors:`.** The
 platform's run record measures the DISPATCH of the prompt to the agent (~1 s), not the work: on

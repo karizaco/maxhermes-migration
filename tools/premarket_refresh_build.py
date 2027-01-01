@@ -104,6 +104,7 @@ import sys
 # history stays readable.
 # SUPERSEDES premarket-refresh-build-v8, which is still named here so the version
 # history stays readable. v9 computes the changed-since count on the PUBLISHED gap.
+PREMARKET_REFRESH_BUILD_V10 = "premarket-refresh-build-v10"
 PREMARKET_REFRESH_BUILD_V9 = "premarket-refresh-build-v9"
 PREMARKET_REFRESH_BUILD_V8 = "premarket-refresh-build-v8"
 PREMARKET_REFRESH_BUILD_V7 = "premarket-refresh-build-v7"
@@ -746,13 +747,37 @@ def build(args):
     phase = pull_phase(merged.get("pulled_at_et"))
     stall_min = args.stall_min or 0
 
+    # ---- the DEGRADED SOURCES this artifact actually has ----
+    # The scan line, the front matter's `degraded_sources` and the reply's `errors:` are ONE
+    # number, and it counts the inputs that degraded THIS artifact - not the things that went
+    # wrong elsewhere in the day. (2027-01-01: the refresh was the one routine whose artifact
+    # carried no scan line at all, so its reply could not copy one.)
+    degraded = []
+    if stall_min > 5:
+        degraded.append("the fire was held %d min before its first tool call" % stall_min)
+    if not morning:
+        degraded.append("the 08:30 morning baseline was not available")
+    if not (merged.get("band", {}).get("complete", True)):
+        degraded.append("the +/-3% band was truncated")
+    if args.state_note:
+        degraded.append("the published branch differs from the gate's verdict")
+    n_degraded = len(degraded)
+    if n_degraded:
+        caveat = degraded[0]
+    elif market_open:
+        caveat = ("published %d min late, after the open" % stall_min) if stall_min \
+            else "a reconstruction of the 09:20 checkpoint"
+    else:
+        caveat = "one pull at %s ET, before the open" % snap_hm
+
     A("---")
     A("date: %s" % args.date)
     A("cron: %s" % CRON_VALUE)
     A("fire_time_et: %s" % args.fire_time_et)
     A("snapshot_et: %s" % snap_hm)
     A("source: %s" % SOURCE_VALUE)
-    A("status: ok")
+    A("status: %s" % ("ok" if not n_degraded else "degraded"))
+    A("degraded_sources: %d" % n_degraded)
     A("changes_since_morning: %d" % changes_since)
     A("up_3pct: %d" % now_gain)
     A("down_3pct: %d" % now_dec)
@@ -763,6 +788,11 @@ def build(args):
     A("---")
     A("")
     A("# Pre-market refresh - %s %s" % (weekday, args.date))
+    A("")
+    # THE SCAN LINE - the first line after the H1. The reply copies it verbatim, so the chat
+    # and the artifact can never disagree about the state.
+    A("**%s · pre-market refresh · %s**"
+      % (("DEGRADED %d" % n_degraded) if n_degraded else "OK", caveat))
     A("")
     if market_open:
         stall_txt = ""
