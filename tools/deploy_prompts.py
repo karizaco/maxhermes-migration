@@ -94,6 +94,9 @@ TASKS = {
     # no row here is a routine the deploy harness cannot fix or prove.
     "92a-preopen-catalyst-capture-0830.md":    ("459079693529459", "30 8 * * 1-5"),
     "92b-preopen-catalyst-capture-0950.md":    ("459079693529460", "50 9 * * 1-5"),
+    # Added 2027-01-01: cron #93 (the end-of-day digest) is live on the scheduler.
+    # A routine with no row here is a routine the deploy harness cannot reach.
+    "93-daily-desk-digest.md":                 ("480159086751903", "20 23 * * 1-5"),
 }
 
 

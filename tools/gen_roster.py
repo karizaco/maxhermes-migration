@@ -51,6 +51,9 @@ ARTIFACTS = {
  "25-ntrt-gap-brief-daily": ("ntrt/{date}.md", "ntrt", ".md"),
  "26-agentic-pre-market-brief": ("daily-briefs/{date}-pre-market.md", "daily-briefs", "-pre-market.md"),
  "26b-agentic-pre-market-brief-refresh-0920": ("daily-briefs/{date}-pre-market-refresh.md", "daily-briefs", "-pre-market-refresh.md"),
+ # Added 2027-01-01: cron #93 writes the end-of-day digest. Its own directory, so the
+ # suffix filter cannot pick up a sibling's file.
+ "93-daily-desk-digest": ("daily-digest/{date}.md", "daily-digest", ".md"),
  # Added 2026-11-12: cron #92's two pre-open checkpoint slots were MISSING from this map,
  # so the roster generator skipped them AND `cloud-prompts/cron-prompts/README.md` rendered
  # their Output column as "—" — the index claimed they wrote nothing while the auditor's own
@@ -82,7 +85,9 @@ NOT_YET_FIRED = {"22-weekly-market-recap-preview": "2026-11-01",
                  "17-us-stocks-in-play-open": "2026-11-05",
                  # cron #15b's first fire is 2026-11-11 12:15 ET; before it has
                  # run, an absent settlement artifact is EXPECTED, not stale.
-                 "15b-earnings-reaction-settlement": "2026-11-11"}
+                 "15b-earnings-reaction-settlement": "2026-11-11",
+                 # cron #93's first fire is 2027-01-01 23:20 ET.
+                 "93-daily-desk-digest": "2027-01-01"}
 
 # A routine whose schedule fires MORE THAN ONCE A DAY publishes more than one artifact.
 # #17 (us-stocks-in-play) fires at 09:50 ET (the `open` slot) and 15:50 ET (the `preclose`

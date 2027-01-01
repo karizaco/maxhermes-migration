@@ -157,6 +157,11 @@
       "schedule": "5 16 * * 1-5",
       "timezone": "America/New_York",
       "session_mode": "new"
+    },
+    "93-daily-desk-digest.md": {
+      "schedule": "20 23 * * 1-5",
+      "timezone": "America/New_York",
+      "session_mode": "new"
     }
   },
   "guarded_externals": {
@@ -329,6 +334,11 @@
         "spec_path": "cloud-prompts/skills/stock-screener-suite/SKILL.md",
         "bundle": "cloud-prompts/skills/stock-screener-suite",
         "marker": "reversal_bullish"
+      },
+      "93-daily-desk-digest.md": {
+        "spec_path": "cloud-prompts/_shared/daily-digest.md",
+        "bundle": "cloud-prompts/_shared",
+        "marker": "DAILY_DIGEST_PROCEDURE_V1"
       }
     }
   }

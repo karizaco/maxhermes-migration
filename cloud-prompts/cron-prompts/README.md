@@ -1,6 +1,6 @@
 # Cloud Mavis Cron Prompts — index and operating notes
 
-**30 routines** (28 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
+**31 routines** (29 producers + the #90 auditor + the #91 drift guard), all owned by `Mavis`, all `America/New_York`, all `MiniMax-M3.1-Flash`,
 all `session.mode=new`. Day-of-week lives in the **scheduler** expression, so weekend fires cost
 nothing — no agent invocation is spent discovering it is a weekend.
 
@@ -51,6 +51,7 @@ nothing — no agent invocation is spent discovering it is a weekend.
 | 22 | weekly-market-recap-preview | `47 17 * * 0` | Sun | 10636 | `weekly/{date}-preview.md` |
 | 09 | stock-screener-daily-sweep-18:30 | `30 18 * * 1-5` | Mon-Fri | 10635 | `daily-screens/{date}/daily-sweep.md` |
 | 23 | agentic-post-market-brief | `30 22 * * 1-5` | Mon-Fri | 10638 | `daily-briefs/{date}-post-market.md` |
+| 93 | daily-desk-digest | `20 23 * * 1-5` | Mon-Fri | 10638 | `daily-digest/{date}.md` |
 | 17 | us-stocks-in-play | `50 9,15 * * 1-5` | Mon-Fri | 13832 | `us-stocks-in-play/{date}.md` |
 
 ## Common contract (every prompt)

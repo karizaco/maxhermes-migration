@@ -297,6 +297,7 @@ before this run; otherwise it is `not_due` and is not a gap.
 | 22-weekly-market-recap-preview | `47 17 * * 0` | `weekly/{date}-preview.md` | Sun |
 | 09-daily-sweep-18:30 | `30 18 * * 1-5` | `daily-screens/{date}/daily-sweep.md` | Mon-Fri |
 | 23-agentic-post-market-brief | `30 22 * * 1-5` | `daily-briefs/{date}-post-market.md` | Mon-Fri |
+| 93-daily-desk-digest | `20 23 * * 1-5` | `daily-digest/{date}.md` | Mon-Fri |
 
 **#17 has TWO rows** because it fires twice a day from one task: the `open` row (09:50 ET,
 `us-stocks-in-play/{date}-open.md`) and the `preclose` row (15:50 ET, `us-stocks-in-play/{date}.md`).
@@ -559,7 +560,7 @@ git ls-tree -r --name-only origin/main > /workspace/.audit-tree.txt
 # instance is a SEPARATE historical gap (a lost push race) and is not a stale finding.
 # VERIFICATION DEADLINE: if macro-calendar/2026-11-01-week-ahead.md is absent after
 # 2026-11-01 16:00 ET, that IS this failure mode recurring and must be escalated.
-NOT_YET_FIRED="22-weekly-market-recap-preview:2026-11-01 14-macro-calendar-week-ahead:2026-11-01 91-schedule-drift-guard:2026-11-03 92a-preopen-catalyst-capture:2026-11-03 92b-preopen-catalyst-capture:2026-11-03 17-us-stocks-in-play-open:2026-11-05 15b-earnings-reaction-settlement:2026-11-11"
+NOT_YET_FIRED="22-weekly-market-recap-preview:2026-11-01 14-macro-calendar-week-ahead:2026-11-01 91-schedule-drift-guard:2026-11-03 92a-preopen-catalyst-capture:2026-11-03 92b-preopen-catalyst-capture:2026-11-03 17-us-stocks-in-play-open:2026-11-05 15b-earnings-reaction-settlement:2026-11-11 93-daily-desk-digest:2027-01-01"
 for entry in \
   "01-weekly-mcp-health-check|^mcp-health/[0-9]{4}-W[0-9]{2}\.md$|7" \
   "02-asia-pre-market-reactions|^asia-pre-market/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md$|5" \
@@ -588,7 +589,8 @@ for entry in \
   "16-unusual-options-flow|^options-flow/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md$|5" \
   "22-weekly-market-recap-preview|^weekly/[0-9]{4}-[0-9]{2}-[0-9]{2}-preview\.md$|7" \
   "09-daily-sweep-18:30|^daily-screens/[0-9]{4}-[0-9]{2}-[0-9]{2}/daily-sweep\.md$|5" \
-  "23-agentic-post-market-brief|^daily-briefs/[0-9]{4}-[0-9]{2}-[0-9]{2}-post-market\.md$|5" ; do
+  "23-agentic-post-market-brief|^daily-briefs/[0-9]{4}-[0-9]{2}-[0-9]{2}-post-market\.md$|5" \
+  "93-daily-desk-digest|^daily-digest/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md$|5" ; do
   routine="${entry%%|*}"; rest="${entry#*|}"; pat="${rest%%|*}"; tol="${rest##*|}"
   firstfire=""
   for nf in $NOT_YET_FIRED; do
