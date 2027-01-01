@@ -179,3 +179,54 @@ builder can emit a setup whose Driver is not an anchored class, and the checker'
 `BL-L1-ANCHORED` rule then rejects the artifact (`checker rc=1`), so a no-baseline run cannot
 push. The builder and the checker disagree about rung 2 on that path. Pre-existing (it predates
 the scan-line work) and not fixed here.
+
+---
+
+## 7. Third batch (same day) — the eight further ideas
+
+| # | idea | state |
+|---|---|---|
+| 1 | weekly cost board | **done** — cron #94, Monday 06:00 ET, first fire 2027-01-04 |
+| 2 | generate the reply from the artifact | **done** — `check_reply.py` builds it when the composed one is unusable |
+| 3 | source-health roll-up | **done** — `derived/source-health.{md,csv,json}`, a builder + 5 tests |
+| 4 | replay/smoke harness | not built |
+| 5 | rescue path for a dead fire | not built |
+| 6 | a fresher `derived/` board | **done differently** — the board now states what it COVERS |
+| 7 | the CONVERSATION TITLE block into the shared file | not built |
+| 8 | reply-repair telemetry | **done** — the repair is visible in the reply, and #94 counts it |
+
+**#94 weekly-cost-board** (task `480246127968484`, Monday 06:00 ET, project 14002): per routine, the
+runs, the assistant turns, the tool calls, the tokens, the median reply length and how many of its
+replies the reply checker had to repair. Nothing in the fleet measured cost before: the run record
+carries twenty keys and none of them is tokens or turns. The window check runs with `--holidays ""`
+on purpose — the board is about a week that is already over, so a Monday market holiday must not
+skip it. Registered in every roster copy; `roster: 33 live / 33 expected`.
+
+**The reply is now built from the artifact.** The artifact already carries everything a reply needs —
+the scan line, the lead paragraph, the signal bullets, the source health, the degraded count — so
+when the composed reply is unusable (tool-call XML, or nothing at all) the script BUILDS the reply
+from the verified file instead of publishing a stub. The names and numbers in the chat then come
+from the artifact that was checked, never from a message that was typed. The composer reads the
+artifacts' real structure (the fleet writes TL;DR, Bottom line, Worth your attention — not a Signal
+heading) and cannot invent the push status or the latency: those say "see the run record".
+
+**derived/source-health** (new builder, 17th in the pipeline): per source, the sessions whose
+artifacts name it as failing, the consecutive streak, the failure mode named most often, and a
+verdict — RETIRE (failed in >=75% of the sessions: every caller pays a permanent degraded-source
+tax), FIX (five consecutive sessions: it still carries data nobody else has) or WATCH. It mines
+PROSE, and the three ways it was wrong are now tests: a share-price table row carrying "3,403%" was
+read as an HTTP 403, the company name "Block Inc" as "blocked", and "not a screener error" as a
+failure. The first run already says what the fleet has been paying: **Cboe's delayed-quote CDN,
+403, on 23 of the last 30 sessions** and **Nasdaq, on 23 of 30** — both RETIRE.
+
+**The board now says what it COVERS** ("content through 2026-12-31T18:39:32-0500"), not only when
+it was built. This replaces the intraday-rebuild idea: the rebuild cadence is a GitHub Actions cron
+and NEITHER credential this fleet holds can write `.github/workflows/` (the PAT and the GitHub App
+both refuse it without a workflows scope), so the cadence stays as it is and the board states its
+own coverage instead. The cadence patch is kept as `rebuild-derived-intraday.patch` for whoever
+has a credential with that scope.
+
+**The repair is visible.** `check_reply.py` adds "- reply: repaired (<what it fixed>)" to the
+reply's Push/errors section, so the reader sees it and #94 counts it. The trim was also fixed: it
+used to cut the push line and the errors count off the end of a long reply — a reply that reports
+no delivery is a new lie, in the one place that must not lie.
